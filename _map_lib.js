@@ -109,8 +109,10 @@ function mapsRows(lines){
     const id = str('id');
     if (!id) throw new Error('MAPS row without an id at line ' + (i + 1));
     const src = /\bsrc:\s*([A-Za-z_$][\w$]*)/.exec(l);
-    rows.push({ id, line: i, name: str('name'), src: src && src[1], seed: num('seed'),
-                gw: num('gw'), gh: num('gh'), layout: str('layout'), hand: /\bhand:\s*true\b/.test(l) });
+    // a locked map (CLAUDE.md §7e) ships `src: null` — its image is inside locked/<id>.js
+    rows.push({ id, line: i, name: str('name'), src: src && src[1] !== 'null' ? src[1] : null, seed: num('seed'),
+                gw: num('gw'), gh: num('gh'), layout: str('layout'), hand: /\bhand:\s*true\b/.test(l),
+                locked: /\blocked:\s*true\b/.test(l) });
   }
   return { block: b, rows };
 }

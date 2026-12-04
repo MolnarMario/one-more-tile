@@ -3,6 +3,12 @@
 What changed in **One More Tile** for the people playing it, newest first.
 [CHANGELOG.md](CHANGELOG.md) has the full technical record of each version.
 
+## [0.35.0] 2026-12-04: Days Gone By
+
+- A new canvas, **Days Gone By**. It's private: its card shows a padlock, and it
+  opens only with its access code. Tick "Remember on this device" to only enter it once.
+- Friends you share it with, or play it with online, need the access code too.
+
 ## [0.34.1] 2026-11-10: Canvas grid fix
 
 - Canvas thumbnails no longer slide down and leave an empty bar above the

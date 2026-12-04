@@ -27,6 +27,9 @@
  * the menu and must come up from the shipped payload (baked clues in use, clue
  * count == the payload's `n`, zero locked cells).
  *
+ * Locked maps (CLAUDE.md §7e) need their access code in the LOCK_PIN env var:
+ * the hook modes refuse one without it, and smoke skips it.
+ *
  * Exit code 0 only if every map passed.
  * ==========================================================================*/
 'use strict';
@@ -148,8 +151,14 @@ const VERDICT = {   // title prefix → pass?
   verifybake: t => /^BAKE VERIFY (PASS|FAIL|ERROR)/.test(t) ? t === 'BAKE VERIFY PASS' : null,
 };
 
+// A locked map (CLAUDE.md §7e) can only be built with its access code, which is
+// read from LOCK_PIN and handed to the page as &pin= on the loopback dev server.
+// Never stored; without it, locked maps are refused (hooks) or skipped (smoke).
+const PIN = process.env.LOCK_PIN || '';
+const pinQ = () => PIN ? '&pin=' + encodeURIComponent(PIN) : '';
 async function runHook(mode, id, ctx){
-  const url = ctx.server.url + '/index.html?' + mode + '=' + encodeURIComponent(id);
+  if (lockedIds().includes(id) && !PIN) throw new Error(id + ' is a locked map: set LOCK_PIN to its access code');
+  const url = ctx.server.url + '/index.html?' + mode + '=' + encodeURIComponent(id) + pinQ();
   const tag = ('[' + id + ']').padEnd(18);
   const f = path.join(ctx.server.sink, id + '.bake.json');
   if (mode === 'bake') try { fs.unlinkSync(f); } catch (e) {}   // only THIS run's payload may count
@@ -181,7 +190,8 @@ async function runHook(mode, id, ctx){
 async function runSmoke(ids, ctx){
   const tag = '[smoke]'.padEnd(18);
   const steps = [];
-  const r = await runPage({ chrome: ctx.chrome, url: ctx.server.url + '/index.html', timeoutMs: ctx.timeoutMs, log: ctx.log,
+  const locked = lockedIds();
+  const r = await runPage({ chrome: ctx.chrome, url: ctx.server.url + '/index.html' + (PIN ? '?' + pinQ().slice(1) : ''), timeoutMs: ctx.timeoutMs, log: ctx.log,
     check: async ev => {
       // a single long-lived check: drive the menu, one map at a time
       const st = ctx._smoke = ctx._smoke || { phase: 'boot', k: 0, t: 0 };
@@ -199,6 +209,16 @@ async function runSmoke(ids, ctx){
       if (st.phase === 'launch'){
         if (st.k >= st.list.length) return true;
         const id = st.list[st.k];
+        if (locked.includes(id)){
+          if (!PIN){ steps.push({ id, pass: true, note: 'skipped: locked map (set LOCK_PIN to include it)' }); ctx.log(tag + id + ': skipped (locked, no LOCK_PIN)'); st.k++; return null; }
+          // open it the way a player's remembered key would, before the menu click
+          if (await ev('mapLockedOut(' + JSON.stringify(id) + ')')){
+            if (!st.unlocking){ st.unlocking = Date.now(); await ev('harnessUnlock(), 0'); }
+            if (Date.now() - st.unlocking > 60000){ steps.push({ id, pass: false, note: 'LOCK_PIN did not open it' }); st.unlocking = 0; st.k++; }
+            return null;
+          }
+          st.unlocking = 0;
+        }
         // pendingAfterGen is the one-shot every board-completion path drains
         // (finishSetup / loadMap's rebuild / setDifficulty), so it is an exact
         // "this board is ready" signal — no guessing from GEN timing
@@ -280,6 +300,11 @@ function mapIds(){
   const ids = lib.mapsRows(html.split('\n')).rows.map(r => r.id);
   for (const id of ids) if (!lib.ID_RE.test(id)) throw new Error('MAPS id ' + JSON.stringify(id) + ' is not a valid map id');
   return ids;
+}
+
+function lockedIds(){
+  const html = lib.toLF(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'));
+  return lib.mapsRows(html.split('\n')).rows.filter(r => r.locked).map(r => r.id);
 }
 
 module.exports = { main, findChrome, runPage, mapIds };

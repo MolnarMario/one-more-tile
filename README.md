@@ -235,6 +235,9 @@ changing the relevant part of `index.html`:
   in the browser rather than in Node on purpose: generation starts with a canvas draw, so a Node
   reimplementation would defeat the whole point of the bake being the real output.
 - **`_check_map_release.js`** — the gate for a map-only release: proves nothing but that map changed.
+- **`_lock_map.js`** — seals a map behind an access code: its art, layout, quotes and baked board
+  ship only as an encrypted `locked/<id>.js` (see CLAUDE.md §7e). The code itself is never
+  committed. The headless runner takes it from `LOCK_PIN`.
 - **`_headless.js`** / **`_dev_server.js`** — run the debug flags headless / serve them locally.
 - **`verify-puzzle.js` / `inspect-region.js`** — legacy Castle-only Node analysis harnesses,
   superseded by `?audit=1` (kept for reference).

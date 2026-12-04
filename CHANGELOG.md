@@ -5,6 +5,27 @@ shipped to the live site.
 
 ---
 
+## [0.35.0] — 2026-12-04 — Days Gone By, a private canvas
+
+A new canvas, **Days Gone By**, that opens only with its access code, and the mechanism behind it
+(CLAUDE.md §7e). Generation is untouched, so `GEN_COMPAT` stays at 5 and no other map was
+re-baked. `BOARD_COMPAT` stays at 7: the share and net formats didn't change, and a peer
+just needs the access code before it can rebuild the canvas.
+
+### Added
+- **Days Gone By** (274×154, 15 regions + 8 sudoku + 8 picross). Its card shows a padlock until it
+  is opened. Picking it, resuming it, or receiving it in a share code, co-op session or versus
+  match asks for the access code first. "Remember on this device" keeps it open on that device.
+- **Private canvases are encrypted, not hidden.** The repo is public, so a plain PIN screen
+  would have left the photo, its dates and the baked solution (a 1-bit silhouette of the
+  photo) readable in `index.html`. The map's artwork, layout, quotes and baked board ship only
+  as one AES-256-GCM ciphertext in `locked/days-gone-by.js`, keyed by PBKDF2-SHA256 (600k
+  rounds) of the code. The code is not stored anywhere in the repo. Unlocking decrypts and installs the pieces
+  into the ordinary tables, so the board is byte-for-byte the audited bake.
+- **`_lock_map.js`** seals a map that was released the ordinary way (in a scratch worktree) and
+  `--check`s a shipped file against it. The harnesses take the code as `&pin=` / `LOCK_PIN` and
+  otherwise skip locked maps. `_map_lib.mapsRows` reports `locked` and treats `src: null` as no image.
+
 ## [0.34.1] — 2026-11-10 — Adding a map touches only that map
 
 One fix players will see (the map-card bar below); the rest is release tooling.
