@@ -17,6 +17,8 @@ must not break. Player-facing docs live in [README.md](README.md); the shipped-c
   menu** (§10), not a board.
 - **`boards/<map>.js`** — baked clue sets, loaded on demand (§7a). A missing `boards/` folder costs
   generation time, never correctness — `index.html` alone still plays.
+- **`locked/<map>.js`** — a **private canvas** sealed as one AES-GCM ciphertext (§7e), loaded on
+  demand once the player enters its access code. Today: `days-gone-by`.
 - **`vendor/peerjs.js`** — peerjs 1.5.4, the project's only third-party code, loaded lazily by
   `loadPeerJS()` and *only* when a player starts an online session. Vendored rather than imported
   from a CDN so that no third party is inside the page at runtime (§7d); the page's CSP pins
@@ -32,6 +34,7 @@ must not break. Player-facing docs live in [README.md](README.md); the shipped-c
     appended to `MAPS`).
   - `_bake_boards.js` — **upserts** `?bake=` payloads into `index.html` + `boards/` (§7a).
   - `_check_map_release.js` — the map-only release gate: byte-isolation vs the live release (§8.11).
+  - `_lock_map.js` — seals a plain-text-released map into `locked/<id>.js` (§7e).
   - `_headless.js` — runs `?audit=`/`?bake=`/`?verifybake=` in headless Chrome, one Chrome per map
     in parallel, plus a sequential boot `smoke` of every map; `_dev_server.js` serves the page + the
     bake sink for it.
@@ -516,6 +519,51 @@ field the sender wrote. The rule now, in one line: **identity is the connection 
   directive in the same commit. Today the page fetches nothing off-origin except peerjs signalling
   (`*.peerjs.com`), and all artwork is `data:`.
 
+### 7e. Private canvases — a map behind an access code
+
+Added in 0.35.0 for **Days Gone By** (a personal photo collage). The repo is public and the site is
+static, so a "type the PIN" screen on its own would hide nothing: the photo, the region quotes and
+the baked `sol` (a 1-bit silhouette of the picture) would all still be in `index.html` and
+`boards/`. So a private map ships **only as ciphertext**.
+
+- **What is public**: the `MAPS` row (`src: null`, `locked: true`, id/name/seed/dims/layout key),
+  `MAP_META` counts and `MAP_ADDED_ORDER`. Nothing else for that id exists in `index.html`, and
+  there is **no** `boards/<id>.js`.
+- **What is sealed** in `locked/<id>.js` as `LOCKED.put(id, {v, id, iter, salt, iv, ct})`: the image
+  data URI, the `HAND_LAYOUTS` record, the `MAP_QUOTES` record, the `BAKED_SOL` record (+ the
+  `GEN_COMPAT` it was baked at) and the `boards/<id>.js` clue payload. AES-256-GCM, key =
+  PBKDF2-SHA256(code, random salt, 600k rounds), AAD = the map id. **The code is stored nowhere in
+  the repo.**
+- **Unlock = decrypt + install** (`unlockMap` → `lockPrompt`/`lockDecrypt` → `lockInstall`): the
+  pieces go back into `mapDef(id).src`, `HAND_LAYOUTS`, `MAP_QUOTES`, `BAKED_SOL`, `BAKED.clue`, and
+  from then on the map is an ordinary map — generation, saves, share codes, co-op, versus all run
+  unchanged. A stale half (sealed at an older `GEN_COMPAT`) is skipped, so the board just generates.
+- **The gate is `mapLockedOut(id)`**, and it must stand in front of anything that reads those tables
+  for a map: `menuPlay` (cards, Continue), `menuLaunch`, `loadMap`, `importCode` (share codes, co-op
+  `hello-ack`/`snapshot`/`resync`, versus setup — it prompts, then re-enters itself), `menuJoin`
+  (picks an open map rather than asking), the card renderer (`menuLockedCard`, `menuLoadImg`,
+  `menuPreloadCards`) and the three harness loops. ⚠ A new path that builds a board from a map id
+  needs the same check, or it will try to load `src: null`.
+- **Remembered per device**: "Remember on this device" stores the derived AES key (not the code)
+  under `LOCK_KEY` (`proverbs2-unlocked`); `unlockMapQuietly` uses it without prompting, and drops
+  it if it no longer decrypts (the map was re-sealed).
+- **A co-op guest or share-code recipient needs the code too** — they rebuild the board locally, so
+  they need the content. That is by design.
+- **Tooling**: the harnesses skip locked maps unless given the code — `?audit=/?bake=/?verifybake=`
+  take `&pin=<code>` (honoured only in those modes), and `_headless.js` reads it from the
+  **`LOCK_PIN`** env var (hooks refuse a locked map without it; `smoke` skips it). A `?bake=all`
+  without a pin therefore can't produce this map's payload, which a FULL fold of `_bake_boards.js`
+  will notice.
+- **Re-sealing** (new art, or a `GEN_COMPAT` bump): release the map the ordinary way, in plain text,
+  in a throwaway worktree (`node _release_map.js <src>.npxsmap.json --id <id> --name "…"` — insert,
+  audited bake, fold, gate), then from the real checkout
+  `LOCK_PIN=… node _lock_map.js <id> --from <worktree>` writes `locked/<id>.js`, and
+  `--check` proves the shipped file decrypts to exactly that release. Then
+  `LOCK_PIN=… node _headless.js verifybake <id>` and `smoke`. The plain-text source
+  (`*.npxsmap.json`, the photos) is gitignored — never commit it.
+- **What this does not protect**: a 12-digit code is ~40 bits; PBKDF2 makes guessing slow, not
+  impossible, and anyone who has the code can of course save the picture.
+
 ---
 
 ## 8. Invariants & gotchas (don't break these)
@@ -617,6 +665,7 @@ field the sender wrote. The rule now, in one line: **identity is the connection 
 | The play timer | §10 — `timerTotal`/`timerPause`/`persistTimer`, `timerKey()` |
 | Versus rules / scoring | §7c — `PVP`, `regionOwnerTally`/`claimRegion` (hooked in `checkRegion` **and** `checkZone`), `pvpEvaluate`, `pvpTick` |
 | Versus protocol | §7c — the `pvp-*` cases in `onNetMessage` (⚠ keep the `origin !== hostPid` guard on every host→guest type), `pvpEncodeMask`/`pvpDecodeMask`, `pvpHostArbitrate` |
+| A private (access-code) canvas | §7e — `_lock_map.js`, `LOCKED`/`unlockMap`/`lockInstall`, the `mapLockedOut` gates; `LOCK_PIN` for the harnesses |
 | Any new net message type | §7d — authorise on `netOrigin(msg, from)`, **never** `msg.pid`; decide whether it is legal during a match; bound anything it can make grow |
 | Versus UI | §7c — `#pvpBar`/`#pvpPanel`/`#pvpLobbyModal`/`#pvpResultModal` (static markup — the scrim listener runs once at parse time), `buildPvpBar`/`pvpRenderMini`/`openPvpLobby` |
 | Anything that writes localStorage | add a `PVP.active` bail, or a match will clobber the player's real save (§7c) |

@@ -26,3 +26,10 @@ bug-again.png
 .scratch/
 # saved builds of index.html for side-by-side testing
 test-*.html
+
+# Private canvases (CLAUDE.md §7e) ship ONLY as ciphertext in locked/<id>.js.
+# Their plain-text sources — the editor export carries the photo as a data URI —
+# must never reach this public repo.
+new-map.npxsmap.json
+days-gone-by.npxsmap.json
+Colaj/

@@ -994,6 +994,30 @@
   </div>
 </div>
 
+<!-- access code for a locked canvas (see LOCKED / unlockMap). Static markup: the
+     .overlay scrim listener is wired once at parse time. -->
+<div class="overlay" id="unlockModal">
+  <div class="card" style="max-width:380px">
+    <h2>🔒 <span id="unlockName">Private canvas</span></h2>
+    <p>This canvas is private. Enter its access code to open it.</p>
+    <form id="unlockForm" autocomplete="off" onsubmit="return false">
+      <input type="password" id="unlockInput" inputmode="numeric" autocomplete="off" maxlength="32"
+        placeholder="Access code" aria-label="Access code" spellcheck="false"
+        style="width:220px;max-width:100%;text-align:center;letter-spacing:4px;font-size:18px;
+        background:rgba(255,255,255,.8);border:1px solid var(--panel-border);border-radius:8px;
+        padding:8px 10px;color:var(--text);margin-bottom:10px;font-family:ui-monospace,monospace">
+      <div id="unlockMsg" role="status" aria-live="polite" style="min-height:20px;font-size:13px;margin-bottom:10px;color:var(--muted)"></div>
+      <label style="display:flex;gap:8px;align-items:center;justify-content:center;font-size:13px;color:var(--muted);margin-bottom:16px;cursor:pointer">
+        <input type="checkbox" id="unlockRemember" checked> Remember on this device
+      </label>
+      <div class="btns">
+        <button class="primary" type="submit" id="btnUnlockOk">Unlock</button>
+        <button type="button" id="btnUnlockCancel">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="overlay" id="solveModal">
   <div class="card">
     <h2>Let the needle work itself?</h2>
@@ -1315,8 +1339,12 @@ const MAPS = [
   { id: 'castle', name: 'Castle 🏰',  src: IMG_SRC,   seed: 1337,  gw: 120, gh: 64, hand: true },   // pinned layout — old saves stay valid
   { id: 'crew',   name: 'The Crew 🛡', src: IMG_SRC_2, seed: 80218 },                    // dims derived from its aspect
   { id: 'fighters', name: 'The Fighters 🐉', src: IMG_SRC_3, seed: 305139 },  // dims derived from its aspect
+  // a private canvas (CLAUDE.md §7e): no image, layout, quotes or bake in this file —
+  // they ship encrypted in locked/days-gone-by.js and are installed by unlockMap().
+  // Kept LAST: MAPS[0] is mapDef()'s fallback, and that must never be a locked map.
+  { id: "days-gone-by", name: "Days Gone By", src: null, seed: 424242, gw: 274, gh: 154, layout: "days-gone-by", locked: true },
 ];
-const APP_VERSION = '0.34.1';   // shown bottom-right; keep in sync with CHANGELOG
+const APP_VERSION = '0.35.0';   // shown bottom-right; keep in sync with CHANGELOG
 // online co-op compatibility key. Peers may play together only if these match.
 // Bump ONLY when generation, the share/snapshot format, or the net protocol
 // changes — NOT for cosmetic releases — so friends on adjacent UI builds can
@@ -1432,6 +1460,7 @@ const DIFF_KEY = 'proverbs2-diff';
 // render instantly without generating. Region counts include the 16 plots
 // (8 sudoku + 8 picross) that every map carries.
 const MAP_META = {
+  "days-gone-by": { regions: 31, cells: 42196, gw: 274, gh: 154 },
   "silver-steel": { regions: 68, cells: 57459, gw: 321, gh: 179 },
   "portal": { regions: 41, cells: 37446, gw: 237, gh: 158 },
   "inferno": { regions: 68, cells: 30176, gw: 184, gh: 164 },   // 52 organic + 8 sudoku + 8 picross
@@ -2696,6 +2725,189 @@ function bakedClue(){
   return out;
 }
 
+// ---------- locked canvases (private maps behind an access code) ----------
+// A MAPS row with `locked: true` ships with NO artwork, partition, quotes or
+// baked board in the page. All of it lives in locked/<id>.js as ONE AES-GCM
+// ciphertext whose key is PBKDF2(access code), so the public repo and the live
+// site carry nothing a visitor can read back without the code. A plain "enter
+// the PIN" screen would only have hidden the card: the photo, its dates and the
+// 1-bit sol (which IS a silhouette of the picture) would all still be sitting in
+// index.html and boards/. The code itself is never stored in the repo; the file
+// carries only a random salt, an IV, the iteration count and the ciphertext.
+//
+// Unlocking DECRYPTS and then INSTALLS the payload into the ordinary tables
+// (mapDef(id).src, HAND_LAYOUTS, MAP_QUOTES, BAKED_SOL, BAKED.clue), after which
+// the map is indistinguishable from any other: generation, saves, share codes,
+// co-op and versus all run unchanged. So the job here is only to make sure
+// nothing reaches those tables' consumers for this map before the install —
+// see mapLockedOut() at menuPlay, menuLaunch, loadMap, importCode, the menu
+// card renderer and the dev harnesses.
+//
+// The decrypted key (never the code) can be remembered per device under LOCK_KEY,
+// so a player types it once. Built with _lock_map.js (CLAUDE.md §7e).
+const LOCK_KEY = 'proverbs2-unlocked';   // { mapId: base64 raw AES key }
+const LOCKED = {
+  rec: Object.create(null),    // id -> { v, id, iter, salt, iv, ct } as shipped
+  open: Object.create(null),   // id -> true once decrypted + installed
+  _pend: Object.create(null),
+  // called by locked/<id>.js
+  put(id, rec){ if (rec && typeof rec === 'object' && rec.id === id) LOCKED.rec[id] = rec; },
+  // script tag, not fetch, for the same reason as BAKED.load: file:// must work
+  load(id){
+    if (LOCKED.rec[id]) return Promise.resolve(LOCKED.rec[id]);
+    if (LOCKED._pend[id]) return LOCKED._pend[id];
+    return LOCKED._pend[id] = new Promise(res => {
+      let s;
+      try { s = document.createElement('script'); } catch (e) { res(null); return; }
+      s.src = 'locked/' + id + '.js';
+      s.async = true;
+      s.onload  = () => { delete LOCKED._pend[id]; res(LOCKED.rec[id] || null); };
+      s.onerror = () => { delete LOCKED._pend[id]; s.remove(); res(null); };   // offline: let a retry re-add it
+      document.head.appendChild(s);
+    });
+  },
+};
+// mapDef() falls back to MAPS[0] for an unknown id, so look the row up directly
+function mapRow(id){ return MAPS.find(m => m.id === id) || null; }
+// true while a locked map's content has not been installed on this page
+function mapLockedOut(id){ const m = mapRow(id); return !!(m && m.locked && !LOCKED.open[id]); }
+
+const _te = new TextEncoder();
+async function lockDeriveKey(code, rec){
+  const base = await crypto.subtle.importKey('raw', _te.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64ToBytes(rec.salt), iterations: rec.iter }, base, 256);
+  return new Uint8Array(bits);
+}
+// null on a wrong key (GCM's tag check fails) or any malformed field
+async function lockDecrypt(rec, raw){
+  try {
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(rec.iv), additionalData: _te.encode(rec.id) },
+                                           key, b64ToBytes(rec.ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (e) { return null; }
+}
+// put a decrypted payload into the ordinary tables. Refuses anything that does
+// not describe THIS map's row, so a mixed-up file can't land on the wrong canvas.
+function lockInstall(id, p){
+  const m = mapRow(id);
+  const L = p && p.layout;
+  if (!m || !p || p.id !== id || typeof p.img !== 'string' || !/^data:image\//.test(p.img) ||
+      !L || L.gw !== m.gw || L.gh !== m.gh || !Array.isArray(L.regionRLE)) return false;
+  m.src = p.img;
+  HAND_LAYOUTS[m.layout || id] = L;
+  if (p.quotes && typeof p.quotes === 'object') MAP_QUOTES[id] = p.quotes;
+  // the baked board rides inside the ciphertext — the sol bitmap is a silhouette
+  // of the photo, so it can't sit in the public BAKED_SOL table. Each half is
+  // installed only if it was baked by the generation code this page runs; a
+  // stale one is simply skipped and the board generates for real.
+  if (p.sol && p.sol.compat === GEN_COMPAT && p.sol.rec) BAKED_SOL[id] = p.sol.rec;
+  if (p.clue && p.clue.rec) BAKED.put(id, p.clue.compat, p.clue.rec);
+  LOCKED.open[id] = true;
+  return true;
+}
+function lockSavedKeys(){
+  try { const o = JSON.parse(localStorage.getItem(LOCK_KEY) || '{}'); return (o && typeof o === 'object') ? o : {}; } catch (e) { return {}; }
+}
+function lockRemember(id, raw){
+  const o = lockSavedKeys(); o[id] = bytesToB64(raw);
+  try { localStorage.setItem(LOCK_KEY, JSON.stringify(o)); } catch (e) {}
+}
+function lockForget(id){
+  const o = lockSavedKeys(); delete o[id];
+  try { localStorage.setItem(LOCK_KEY, JSON.stringify(o)); } catch (e) {}
+}
+// unlock with this device's remembered key only — never prompts. Used by the
+// menu so a remembered canvas shows its real card without asking again.
+const _unlockPend = Object.create(null);
+function unlockMapQuietly(id){
+  if (!mapLockedOut(id)) return Promise.resolve(true);
+  const saved = lockSavedKeys()[id];
+  if (!saved) return Promise.resolve(false);
+  if (_unlockPend['q' + id]) return _unlockPend['q' + id];
+  return _unlockPend['q' + id] = (async () => {
+    const rec = await LOCKED.load(id);
+    if (!rec) return false;                       // offline: keep the key, try again later
+    const raw = b64ToBytes(saved);
+    const p = raw && await lockDecrypt(rec, raw);
+    if (p && lockInstall(id, p)) return true;
+    lockForget(id);                               // the canvas was re-keyed: ask next time
+    return false;
+  })().finally(() => { delete _unlockPend['q' + id]; });
+}
+// make `id` playable: true at once for an ordinary or already-open map, else the
+// remembered key, else the access-code prompt. Resolves false on cancel.
+function unlockMap(id){
+  if (!mapLockedOut(id)) return Promise.resolve(true);
+  if (_unlockPend[id]) return _unlockPend[id];
+  return _unlockPend[id] = (async () => {
+    if (await unlockMapQuietly(id)) return true;
+    const rec = await LOCKED.load(id);
+    if (!rec) { toast('Could not load that canvas. Check your connection and try again.', true); return false; }
+    return lockPrompt(id, rec);
+  })().finally(() => { delete _unlockPend[id]; });
+}
+let _lockAsk = null;   // { id, rec, resolve } for the open prompt
+function lockPrompt(id, rec){
+  if (_lockAsk) _lockAsk.resolve(false);           // only one prompt at a time
+  return new Promise(resolve => {
+    _lockAsk = { id, rec, resolve };
+    document.getElementById('unlockName').textContent = mapRow(id).name;
+    const inp = document.getElementById('unlockInput');
+    inp.value = ''; inp.disabled = false;
+    document.getElementById('btnUnlockOk').disabled = false;
+    lockMsg('');
+    document.getElementById('unlockModal').classList.add('show');
+    setTimeout(() => { try { inp.focus(); } catch (e) {} }, 60);
+  });
+}
+function lockMsg(t, bad){
+  const m = document.getElementById('unlockMsg');
+  m.textContent = t; m.style.color = bad ? '#c94a6a' : 'var(--muted)';
+}
+function lockClose(ok){
+  const a = _lockAsk; _lockAsk = null;
+  document.getElementById('unlockModal').classList.remove('show');
+  if (a) a.resolve(ok);
+}
+async function lockSubmit(){
+  const a = _lockAsk;
+  if (!a) return;
+  const inp = document.getElementById('unlockInput'), btn = document.getElementById('btnUnlockOk');
+  const code = inp.value.replace(/\s+/g, '');
+  if (!code) { lockMsg('Type the access code first.', true); return; }
+  inp.disabled = true; btn.disabled = true;
+  lockMsg('Checking…');
+  let p = null, raw = null;
+  try { raw = await lockDeriveKey(code, a.rec); p = await lockDecrypt(a.rec, raw); } catch (e) { p = null; }
+  if (_lockAsk !== a) return;                      // cancelled while we were checking
+  inp.disabled = false; btn.disabled = false;
+  if (!p || !lockInstall(a.id, p)) {
+    lockMsg('That code isn’t right.', true);
+    inp.value = ''; try { inp.focus(); } catch (e) {}
+    return;
+  }
+  if (document.getElementById('unlockRemember').checked) lockRemember(a.id, raw);
+  lockClose(true);
+}
+document.getElementById('unlockForm').addEventListener('submit', e => { e.preventDefault(); lockSubmit(); });
+document.getElementById('btnUnlockCancel').onclick = () => lockClose(false);
+
+// the dev harnesses (?audit= / ?bake= / ?verifybake=) can open locked maps with
+// `&pin=<code>`; without it they skip them, since there is nothing to build from.
+// Never honoured during normal play, so the code is never wanted in a URL.
+async function harnessUnlock(){
+  const m = /[?&]pin=([^&]*)/.exec(location.search);
+  if (!m) return;
+  const code = decodeURIComponent(m[1]);
+  for (const row of MAPS) {
+    if (!row.locked || LOCKED.open[row.id]) continue;
+    const rec = await LOCKED.load(row.id);
+    const p = rec && await lockDecrypt(rec, await lockDeriveKey(code, rec));
+    if (!p || !lockInstall(row.id, p)) console.warn('[lock] could not open ' + row.id + ' with the given pin');
+  }
+}
+
 // ---------- generated-board cache (IndexedDB) ----------
 // Rebuilding a board is expensive and used to happen on EVERY page load: the
 // clue worker alone runs ~1.1s on Castle and ~35s on Angels at Medium (Very
@@ -3141,6 +3353,7 @@ function rebuildForMap(id, done){
 // dropdown handler: load a map and replay its own saved progress
 function loadMap(id){
   if (id === currentMap || !MAPS.some(m => m.id === id) || solving || !generated) return;
+  if (mapLockedOut(id)) return;   // callers unlock first (menuPlay / importCode); never build without the content
   if (PVP.active) { toast('Finish or leave the match before switching canvas.', true); return; }
   timerPause();   // bank the outgoing map's time before we switch away
   rebuildForMap(id, afterBoardSwap);
@@ -3757,6 +3970,10 @@ async function auditGivens(only){
   });
   for (const m of MAPS) {
     if (only && only.length && only.indexOf(m.id) < 0) continue;
+    if (mapLockedOut(m.id)) {   // private canvas (§7e): nothing to build from without its code
+      if (only && only.indexOf(m.id) >= 0) throw new Error(m.id + ' is locked: add &pin=<access code>');
+      console.warn('[harness] skipping locked ' + m.id + ' (add &pin= to include it)'); continue;
+    }
     const image = await loadImg(m.id);
     currentMap = m.id;
     SEED = mapDef(m.id).seed;
@@ -3913,6 +4130,10 @@ async function bakeBoards(only, onMap){
   const out = [];
   for (const m of MAPS){
     if (only && only.length && only.indexOf(m.id) < 0) continue;
+    if (mapLockedOut(m.id)) {   // private canvas (§7e): nothing to build from without its code
+      if (only && only.indexOf(m.id) >= 0) throw new Error(m.id + ' is locked: add &pin=<access code>');
+      console.warn('[harness] skipping locked ' + m.id + ' (add &pin= to include it)'); continue;
+    }
     const image = await bakeLoadImg(m.id);
     currentMap = m.id;
     SEED = mapDef(m.id).seed;
@@ -3976,6 +4197,10 @@ async function verifyBake(only){
   const rows = [];
   for (const m of MAPS){
     if (only && only.length && only.indexOf(m.id) < 0) continue;
+    if (mapLockedOut(m.id)) {   // private canvas (§7e): nothing to build from without its code
+      if (only && only.indexOf(m.id) >= 0) throw new Error(m.id + ' is locked: add &pin=<access code>');
+      console.warn('[harness] skipping locked ' + m.id + ' (add &pin= to include it)'); continue;
+    }
     const image = await bakeLoadImg(m.id);
     const pay = await BAKED.load(m.id, true);
     currentMap = m.id;
@@ -4043,7 +4268,7 @@ if (BAKE_MODE) {
     const unknown = (only || []).filter(id => !MAPS.some(m => m.id === id));
     if (unknown.length) { bakeShow('BAKE ERROR', 'not in MAPS: ' + unknown.join(', ')); return; }
     const links = [], banks = [];
-    bakeBoards(only, rec => {
+    harnessUnlock().then(() => bakeBoards(only, rec => {
       // Banked as each map finishes, so a long all-maps run never loses hours of
       // work to a late error. Two routes, because a bake tab usually sits in the
       // background and Chrome blocks automatic downloads there: POST to the
@@ -4068,12 +4293,12 @@ if (BAKE_MODE) {
       bakeShow(banked.every(Boolean) ? 'BAKE DONE' : 'BAKE DONE · DOWNLOADED', rows.map(r => r.id + ' ' + r.gw + 'x' + r.gh + ' cells=' + r.cells +
         ' sol=' + r.sol.length + 'B64 tiers=' + Object.keys(r.clue).length +
         ' audit=' + r.audit.map(a => a.tier + ':' + (a.unsolved || a.picrossUnsolved ? 'FAIL' : 'ok')).join(',')).join('\n'));
-    })).catch(e => bakeShow('BAKE ERROR', String(e && e.stack || e)));
+    }))).catch(e => bakeShow('BAKE ERROR', String(e && e.stack || e)));
   }, 0);
 }
 if (VERIFY_BAKE) {
   setTimeout(() => {
-    verifyBake(bakeArg(/[?&]verifybake=([^&]*)/)).then(rows => {
+    harnessUnlock().then(() => verifyBake(bakeArg(/[?&]verifybake=([^&]*)/))).then(rows => {
       const ok = rows.length && rows.every(r => r.ok);
       bakeShow(ok ? 'BAKE VERIFY PASS' : 'BAKE VERIFY FAIL', rows.map(r => JSON.stringify(r)).join('\n'));
     }).catch(e => bakeShow('BAKE VERIFY ERROR', String(e && e.stack || e)));
@@ -4093,7 +4318,7 @@ if (/[?&]audit=/.test(location.search)) {
     console.log('[audit] verdict: ' + verdict);
   };
   setTimeout(() => {
-    auditGivens(bakeArg(/[?&]audit=([^&]*)/)).then(rows => {
+    harnessUnlock().then(() => auditGivens(bakeArg(/[?&]audit=([^&]*)/))).then(rows => {
       const ok = rows.length && rows.every(x => !x.locked && !x.unsolved && !x.picrossUnsolved);
       auditShow(ok ? 'AUDIT PASS' : 'AUDIT FAIL', rows.map(x => JSON.stringify(x)).join('\n'));
     }).catch(e => auditShow('AUDIT ERROR', String(e && e.stack || e)));
@@ -5456,6 +5681,16 @@ function importCode(code, onDone, silent, opts){
   if (!generated || solving) { toast('One moment, the canvas is still busy.', true); return false; }
   const data = decodeCode(code);
   if (!data) { toast('Hmm, I could not read that code. Check you copied all of it.', true); return false; }
+  // a private canvas (§7e) has to be opened before it can be rebuilt here — a
+  // share code, a co-op snapshot and a versus board all arrive this way. Ask for
+  // the access code, then come back and import for real.
+  if (mapLockedOut(data.map)) {
+    unlockMap(data.map).then(ok => {
+      if (ok) importCode(code, onDone, silent, opts);
+      else toast('That canvas is private. It needs its access code to open.', true);
+    });
+    return true;
+  }
   if (opts && opts.blank) {
     data.state.fill(0);
     data.zones = (data.zones || []).map(e => new Uint8Array(e ? e.length : 0));
@@ -7463,6 +7698,7 @@ const MODAL_CLOSE = {
   optionsModal: 'btnCloseOptions', sudokuHelpModal: 'btnCloseSudokuHelp',
   picrossHelpModal: 'btnClosePicrossHelp',
   pvpLobbyModal: 'pvpLobbyCancel', pvpResultModal: 'pvpResultClose',
+  unlockModal: 'btnUnlockCancel',
 };
 // close an overlay via its mapped button (falls back to the last button / hiding)
 function closeOverlay(open){
@@ -7803,7 +8039,7 @@ const LAST_SOLO_KEY = 'proverbs2-lastsolo';   // most recent single-player map, 
 // order the maps were added (from git history), oldest → newest — used by the
 // "newest/oldest added" sort. Kept separate from MAPS so mapIndex() (which share
 // codes encode) is never disturbed.
-const MAP_ADDED_ORDER = ['castle', 'crew', 'fighters', 'zenitsu', 'blinding-lights', 'amigos', 'angels', 'inferno', 'portal', 'silver-steel'];
+const MAP_ADDED_ORDER = ['castle', 'crew', 'fighters', 'zenitsu', 'blinding-lights', 'amigos', 'angels', 'inferno', 'portal', 'silver-steel', 'days-gone-by'];
 const MAP_SORT_KEY = 'proverbs2-mapsort';
 let mapSort = 'az';
 try { const v = localStorage.getItem(MAP_SORT_KEY); if (v) mapSort = v; } catch (e) {}
@@ -7870,6 +8106,7 @@ function menuImg(id){
 // rather than reusing a half-loaded mapImgCache entry, whose onload belongs to the
 // board loader (rebuildForMap) and must not be reassigned.
 function menuLoadImg(id, cb){
+  if (mapLockedOut(id)) return;   // no artwork until it is unlocked
   if (menuImg(id)) { cb(); return; }
   if (_menuImg[id]) { _menuImg[id].addEventListener('load', cb, { once: true }); return; }
   const im = new Image();
@@ -7962,6 +8199,7 @@ function menuPlotRects(id, regPix){
 // region re-renders exactly one card.
 function menuRenderCard(id){
   const meta = MAP_META[id];
+  if (mapLockedOut(id)) return menuLockedCard(id);   // nothing to draw from until it is unlocked
   const mask = menuDoneMask(id);
   const art = mask.indexOf('1') >= 0 ? menuArtCols(id) : null;   // no art needed until something is unlocked
   const key = id + '@' + themeHue + '@' + (art ? mask : '');
@@ -8017,6 +8255,28 @@ function menuRenderCard(id){
   _menuCardCache[key] = cv;
   return cv;
 }
+// a private canvas's card before it is unlocked: the partition is part of the
+// ciphertext, so all there is to show is a tinted panel with a padlock
+function menuLockedCard(id){
+  const key = id + '@' + themeHue + '@locked';
+  if (_menuCardCache[key]) return _menuCardCache[key];
+  const meta = MAP_META[id];
+  const CELL = Math.max(2, Math.min(6, Math.round(360 / Math.max(meta.gw, meta.gh))) || 3);
+  const cv = document.createElement('canvas');
+  cv.width = meta.gw * CELL; cv.height = meta.gh * CELL;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = TINTS[0]; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.fillStyle = themed(2, 45, 89);
+  const step = CELL * 6;
+  for (let y = 0; y < cv.height; y += step) for (let x = ((y / step) & 1) * step; x < cv.width; x += step * 2) cx.fillRect(x, y, step, step);
+  const s = Math.round(Math.min(cv.width, cv.height) * 0.36);
+  cx.font = s + 'px system-ui, "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+  cx.textAlign = 'center'; cx.textBaseline = 'middle';
+  cx.fillText('🔒', cv.width / 2, cv.height / 2);
+  for (const k in _menuCardCache) if (k.indexOf(id + '@') === 0) delete _menuCardCache[k];
+  _menuCardCache[key] = cv;
+  return cv;
+}
 // a thumbnail node to put in the DOM. menuRenderCard hands back the CACHED canvas,
 // and one element can only live in one place — the resume map appears both on its own
 // card and on the Continue card — so every insertion gets its own copy.
@@ -8058,7 +8318,7 @@ function menuBuildGrid(){
     const art = document.createElement('div'); art.className = 'mapCardArt';
     art.appendChild(menuCardNode(m.id));
     const body = document.createElement('div'); body.className = 'mapCardBody';
-    body.innerHTML = '<div class="mapCardTitle">' + m.name + '</div>' +
+    body.innerHTML = '<div class="mapCardTitle">' + m.name + (m.locked ? ' <span class="mapCardLock" title="Private canvas: needs an access code">🔒</span>' : '') + '</div>' +
       '<div class="mapCardMeta">' + meta.regions + ' regions · ' + meta.cells.toLocaleString() + ' squares</div>' +
       // progress bar + "NN% · unlocked/total"; hidden until this map has a save
       '<div class="mapCardProg" style="display:none"><span class="mapCardBar"><span class="mapCardBarFill"></span></span>' +
@@ -8087,7 +8347,9 @@ function menuPaintCards(){
 // thumbnail is built lazily by menuBuildGrid as before.
 function menuPreloadCards(){
   let queue;
-  try { queue = MAPS.map(m => m.id).filter(id => menuDoneMask(id).indexOf('1') >= 0); } catch (e) { return; }
+  try { queue = MAPS.map(m => m.id).filter(id => !mapLockedOut(id) && menuDoneMask(id).indexOf('1') >= 0); } catch (e) { return; }
+  // a private canvas this device remembers opens quietly, so its real card is ready too
+  for (const m of MAPS) if (mapLockedOut(m.id)) unlockMapQuietly(m.id).then(ok => { if (ok) menuRefreshCards(); });
   const resume = menuLastSolo();
   if (resume && queue.indexOf(resume) > 0) queue.unshift(queue.splice(queue.indexOf(resume), 1)[0]);   // the map they'll most likely resume, first
   const idle = window.requestIdleCallback || (fn => setTimeout(fn, 60));
@@ -8114,6 +8376,9 @@ function menuRefreshCards(){
   if (!_menuGridBuilt) return;
   for (const card of document.querySelectorAll('#mapGrid .mapCard')) {
     const id = card.dataset.id, meta = MAP_META[id];
+    const lk = card.querySelector('.mapCardLock');
+    if (lk) lk.textContent = mapLockedOut(id) ? '🔒' : '🔓';
+    if (mapLockedOut(id) && lockSavedKeys()[id]) unlockMapQuietly(id).then(ok => { if (ok) menuRefreshCards(); });
     const mask = menuDoneMask(id);
     let done = 0;
     for (let k = 0; k < mask.length; k++) if (mask.charCodeAt(k) === 49) done++;
@@ -8253,6 +8518,10 @@ function closeMenu(){ if (generated) hideMenu(); }
 // load the chosen map at the current (Options/header) difficulty: first launch →
 // startGeneration; later → loadMap. pendingAfterGen then starts any co-op session.
 function menuLaunch(id){
+  if (mapLockedOut(id)) {   // every caller should have unlocked already; never build without the content
+    unlockMap(id).then(ok => { if (ok) menuLaunch(id); else if (!generated) showMenu(); });
+    return;
+  }
   // Start pulling this canvas's baked clue payload the instant it is picked, so
   // it overlaps the menu teardown and image decode. clueCacheProbe awaits the
   // same promise before beginGen() puts the loading screen up — without this
@@ -8290,6 +8559,9 @@ function menuAfterGen(){
 function pvpTargetSeconds(){ return MENU.pvpRule === 'timed' ? MENU.pvpTarget * 60 : MENU.pvpTarget; }
 
 function menuPlay(id){
+  // a private canvas asks for its access code first, over the menu; cancelling
+  // leaves the player exactly where they were
+  if (mapLockedOut(id)) { unlockMap(id).then(ok => { if (ok) menuPlay(id); }); return; }
   // tear down any live session before switching modes/boards
   if (PVP.active) pvpTeardown();
   if (online || net) { netClose(); setOnlineUI(); }
@@ -8320,7 +8592,11 @@ function menuJoin(){
   if (online || net) { netClose(); setOnlineUI(); }
   if (coop) exitCoop();
   if (generated) openJoin();
-  else { pendingAfterGen = openJoin; menuLaunch(currentMap || MAPS[0].id); }
+  else {
+    // any board will do (joining replaces it), so don't ask for an access code just for this
+    const id = mapLockedOut(currentMap) ? (MAPS.find(m => !m.locked) || MAPS[0]).id : (currentMap || MAPS[0].id);
+    pendingAfterGen = openJoin; menuLaunch(id);
+  }
 }
 
 // ---- menu wiring ----
