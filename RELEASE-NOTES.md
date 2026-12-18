@@ -3,6 +3,11 @@
 What changed in **One More Tile** for the people playing it, newest first.
 [CHANGELOG.md](CHANGELOG.md) has the full technical record of each version.
 
+## [0.36.0] 2026-12-18: HammerTime
+
+- A new canvas, **HammerTime 🔨**: 34 regions, plus 8 sudoku and 8 picross
+  squares. Like every canvas, it loads straight away and works on every difficulty.
+
 ## [0.35.0] 2026-12-04: Days Gone By
 
 - A new canvas, **Days Gone By**. It's private: its card shows a padlock, and it
