@@ -1354,7 +1354,7 @@ const MAPS = [
   { id: "days-gone-by", name: "Days Gone By", src: null, seed: 424242, gw: 274, gh: 154, layout: "days-gone-by", locked: true },
   { id: "hammer-time", name: "HammerTime 🔨", src: IMG_SRC_11, seed: 424242, gw: 303, gh: 171, layout: "hammer-time" },
 ];
-const APP_VERSION = '0.36.1';   // shown bottom-right; keep in sync with CHANGELOG
+const APP_VERSION = '0.36.2';   // shown bottom-right; keep in sync with CHANGELOG
 // online co-op compatibility key. Peers may play together only if these match.
 // Bump ONLY when generation, the share/snapshot format, or the net protocol
 // changes — NOT for cosmetic releases — so friends on adjacent UI builds can
@@ -7146,27 +7146,16 @@ function drawViewport(player, now, px, py, pw, ph){
   ctx.stroke();
 
   // ---- outline of the exact square you're on (the controller draws its own box) ----
-  // Drawn AFTER the region borders and inset past them, as an accent ring with a
-  // thin white inner line, so it never fuses with a gold border into what looks
-  // like an extra one-cell region.
+  // A thin accent outline on the cell's own edge. Accent, not the region-border
+  // gold (a gold outline next to a border read as an extra one-cell region), and
+  // drawn AFTER the borders so a neighbouring gold edge can't paint over it.
   if (player.lastInput !== 'pad') {
     const hi = workingCell(player);
     if (hi >= 0) {
       const hx = hi % GW, hy = (hi / GW) | 0;
-      const bw = Math.max(2, s * 0.13) / 2;           // half the region-border width
-      const lw = Math.max(2, s * 0.12);
-      const o = bw + lw / 2, x = v.x + hx * s + o, y = v.y + hy * s + o, w = s - 2 * o;
-      if (w > 1) {
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = C.hoverRing; ctx.lineWidth = lw;
-        ctx.strokeRect(x, y, w, w);
-        if (w > 4) {
-          ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = Math.max(1, lw * 0.4);
-          const io = lw / 2 + ctx.lineWidth / 2;
-          ctx.strokeRect(x + io, y + io, w - 2 * io, w - 2 * io);
-        }
-        ctx.lineJoin = 'miter';
-      }
+      ctx.strokeStyle = C.hoverRing;
+      ctx.lineWidth = Math.max(1.5, s * 0.1);
+      ctx.strokeRect(v.x + hx * s + 0.6, v.y + hy * s + 0.6, s - 1.2, s - 1.2);
     }
   }
 
