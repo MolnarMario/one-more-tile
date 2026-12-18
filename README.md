@@ -49,7 +49,7 @@ every board at every difficulty is checked to be solvable by logic alone.
 - **Characters with something to say.** On character maps, finishing a
   region and its patches makes that character speak. Click the region again
   to replay the line.
-- **New weave.** Finished a canvas? **🎲 New weave** builds a completely new
+- **New weave.** Finished a canvas? **New weave** (⋯ menu) builds a completely new
   puzzle over the same painting, with its own save.
 
 ### Never a guess
@@ -113,10 +113,10 @@ builds each one itself, which can take a while on the largest.
 | Middle-drag, space-drag / right stick | pan |
 | `Ctrl+Z` | undo |
 | `H` | hint · `F` fit view · `+`/`−` zoom · `Z` / `X` mark hovered tile light / dark |
-| 🎮 button | controller status + button remapping |
+| Options → Controller | controller status + button remapping |
 | **Touch** — one finger | stitch/drag with the current brush · tap a sudoku cell to select (tap again cycles) · tap a finished region to replay its quote |
 | **Touch** — two fingers | pan + pinch-zoom |
-| 💡/⬛ brush button | (touch) flip what a tap places between light and dark |
+| Light/Dark brush (⋯ menu) | (touch) flip what a tap places between light and dark |
 
 ---
 

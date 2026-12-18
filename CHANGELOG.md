@@ -5,6 +5,26 @@ shipped to the live site.
 
 ---
 
+## [0.37.0] — 2026-12-18 — One icon set
+
+UI only; generation, saves, share codes and the net protocol are untouched, so `GEN_COMPAT` and
+`BOARD_COMPAT` stay put and nothing was re-baked.
+
+### Changed
+- Every interface icon now comes from one hand-drawn set instead of a mix of colour emoji and
+  plain text symbols (🧹 next to ✓ next to ⚙). Same 24px grid, rounded 2px strokes and a soft
+  duotone fill throughout, each icon in its own colour. In lists (the ⋯ menu, Options, the
+  co-op/versus choice cards) they sit on a tinted tile of their own colour. Chrome icons (home,
+  undo, zoom, how to play) follow the interface colour from Options.
+- The icons are inline SVG, so they look the same on every OS and browser instead of depending
+  on the system emoji font. The locked-canvas thumbnail draws the same lock icon.
+- The home menu buttons (Continue, Single Player, Co-op, Versus, Options, Credits) gained icons.
+- Difficulty names lose their leading symbols (they sit in dropdowns, which can't hold an icon).
+- Fixed: the ⋯ menu's Multiplayer and Watch entries lost their icon alignment once a co-op
+  session updated their label.
+
+Map names keep their emoji: those are part of each canvas's name.
+
 ## [0.36.2] — 2026-12-18 — Hover outline back to its original shape
 
 UI only; nothing about saves, generation or co-op changed.
