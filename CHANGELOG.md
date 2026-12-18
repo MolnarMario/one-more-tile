@@ -5,6 +5,18 @@ shipped to the live site.
 
 ---
 
+## [0.36.0] — 2026-12-18 — New map: HammerTime 🔨
+
+A map-only release (CLAUDE.md §8.11). Generation is untouched, so `GEN_COMPAT` and
+`BOARD_COMPAT` stay put and no other map was re-baked. `_check_map_release.js` proves that every
+other byte of `index.html` matches 0.35.0.
+
+### Added
+- **New map "HammerTime 🔨"** (303×171, 34 regions + 8 sudoku + 8 picross plots), hand-laid
+  out in the region editor and released with `_release_map.js`. Every tier was audited on the
+  exact bytes that ship (no givens, every region and patch logically solvable), and the board
+  loads instantly from its baked payload in `boards/hammer-time.js`.
+
 ## [0.35.0] — 2026-12-04 — Days Gone By, a private canvas
 
 A new canvas, **Days Gone By**, that opens only with its access code, and the mechanism behind it
