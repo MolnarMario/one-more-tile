@@ -5,6 +5,15 @@ shipped to the live site.
 
 ---
 
+## [0.36.2] — 2026-12-18 — Hover outline back to its original shape
+
+UI only; nothing about saves, generation or co-op changed.
+
+### Changed
+- The hovered tile goes back to its original thin single outline on the cell's edge, now in the
+  interface accent instead of gold. 0.36.1's inset double ring (accent + white) is gone; the
+  accent wash over the 3×3 stays.
+
 ## [0.36.1] — 2026-12-18 — Clearer hover, music in the header
 
 A UI-only release. Generation, saves, share codes and the net protocol are untouched, so
