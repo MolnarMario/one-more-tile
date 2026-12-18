@@ -5,6 +5,23 @@ shipped to the live site.
 
 ---
 
+## [0.36.1] — 2026-12-18 — Clearer hover, music in the header
+
+A UI-only release. Generation, saves, share codes and the net protocol are untouched, so
+`GEN_COMPAT` and `BOARD_COMPAT` stay put, nothing was re-baked, and every player's progress
+carries over as is.
+
+### Changed
+- **The hovered tile no longer looks like a stray region.** Its outline and 3×3 wash used the
+  same gold as the region borders, so next to a border the hovered square read as an extra
+  one-cell region. The wash is now the interface accent (it follows the colour theme), and the
+  outline is an accent ring with a thin white inner line, drawn on top of the region borders and
+  inset inside them so the two never fuse.
+- **Music moved into the header**, right after 🏠 Menu. Click it to mute or unmute; hover it to
+  slide out the volume slider. Changing the volume while muted turns the music back on (the
+  Options slider does the same). The icon shows 🔊 / 🔉 / 🔇. The old volume row in the ⋯ menu
+  is gone.
+
 ## [0.36.0] — 2026-12-18 — New map: HammerTime 🔨
 
 A map-only release (CLAUDE.md §8.11). Generation is untouched, so `GEN_COMPAT` and
