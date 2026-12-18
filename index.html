@@ -118,6 +118,39 @@
   #hudProgress{position:absolute;left:0;right:0;bottom:-1px;height:3px;background:hsl(calc(var(--hue) + 2) 41% 44% / .12)}
   #progressBar{height:100%;width:0%;background:var(--grad-bar);transition:width .3s ease-out}
 
+
+  /* ---------- icon set ----------
+     One hand-drawn family (24px grid, 2px round strokes, a soft duotone fill), kept as
+     <symbol>s in #icSprite and drawn with <use>. Markup carries <i class="ic" data-ic="name">
+     placeholders that hydrateIcons() swaps for the SVG at boot; JS builds them with ic().
+     Each icon has its own hue (--ih/--is/--il); the chrome ones (home, undo, fit, book…)
+     leave --ih at the interface hue so they recolour with the theme. `.tile` sets the icon
+     on a tinted rounded square of its own colour; on a solid/gradient surface it goes white. */
+  .ic{display:inline-block;width:1.2em;height:1.2em;vertical-align:-.24em;flex:none;fill:none;stroke:currentColor;
+    stroke-width:2;stroke-linecap:round;stroke-linejoin:round;overflow:visible;
+    --ih:var(--hue);--is:72%;--il:58%;color:hsl(var(--ih) var(--is) var(--il))}
+  i.ic{font-style:normal}
+  .ic.tile{width:28px;height:28px;padding:5px;box-sizing:border-box;border-radius:8px;vertical-align:middle;
+    background:hsl(var(--ih) var(--is) var(--il) / .15)}
+  .ic.tile.lg{width:60px;height:60px;padding:13px;border-radius:17px;stroke-width:1.8}
+  .ic.tile.sm{width:24px;height:24px;padding:4px;border-radius:7px}
+  .ic.mute{opacity:.75}
+  button.primary .ic, .menuStackBtn:not(.secondary) .ic, .modePill.active .ic, .opt-navitem.active .ic,
+  .menuLink:hover .ic{color:#fff}
+  .opt-navitem.active .ic.tile{background:rgba(255,255,255,.22)}
+  .ic-bulb,.ic-sun{--ih:38;--is:92%;--il:48%}
+  .ic-moon,.ic-save,.ic-clip{--ih:234;--is:62%;--il:58%}
+  .ic-eraser,.ic-heart{--ih:336;--is:72%;--il:58%}
+  .ic-check,.ic-unlock,.ic-bug{--ih:150;--is:56%;--il:40%}
+  .ic-users,.ic-user,.ic-eye,.ic-globe{--ih:204;--is:78%;--il:50%}
+  .ic-gear{--ih:248;--is:16%;--il:48%}
+  .ic-dice,.ic-spark{--ih:272;--is:62%;--il:58%}
+  .ic-reset,.ic-target{--ih:354;--is:72%;--il:56%}
+  .ic-monitor,.ic-radio,.ic-pad{--ih:176;--is:62%;--il:37%}
+  .ic-swords{--ih:20;--is:86%;--il:54%}
+  .ic-key,.ic-folder,.ic-trophy{--ih:42;--is:88%;--il:45%}
+  .ic-palette{--ih:318;--is:64%;--il:58%}
+
   /* ---------- overflow (⋯) popover ---------- */
   #overflowMenu{position:fixed;top:62px;right:16px;width:250px;background:var(--card);
     border:1px solid var(--panel-border);border-radius:14px;box-shadow:0 18px 46px hsl(var(--hue) 46% 30% / .3);
@@ -127,7 +160,7 @@
   #overflowMenu .ov-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:9px;
     font-size:13px;color:var(--text);background:none;border:none;cursor:pointer;font-family:inherit;text-align:left}
   #overflowMenu .ov-item:hover{background:hsl(var(--hue) 60% 92% / .7)}
-  #overflowMenu .ov-item .ov-ico{width:18px;text-align:center;flex:none}
+  #overflowMenu .ov-item:disabled .ic{filter:grayscale(1);opacity:.55}
   #overflowMenu .ov-item.ov-danger{color:hsl(313 48% 50%);border-top:1px solid hsl(calc(var(--hue) + 2) 41% 44% / .12);
     margin-top:4px;padding-top:11px}
 
@@ -429,7 +462,7 @@
     border-radius:18px;background:var(--panel);border:1px solid var(--panel-border);cursor:pointer;
     box-shadow:0 12px 34px rgba(70,48,130,.14);transition:transform .15s, box-shadow .15s, border-color .15s}
   .menuChoice:hover{background:var(--panel);transform:translateY(-3px);box-shadow:0 18px 44px rgba(70,48,130,.24);border-color:var(--accent)}
-  .menuChoice .mc-ico{font-size:34px;line-height:1}
+  .menuChoice .ic.tile{margin-bottom:6px}
   .menuChoice .mc-t{font-size:18px;font-weight:700;color:var(--text);letter-spacing:.5px}
   .menuChoice .mc-s{font-size:12.5px;color:var(--muted);text-align:center;line-height:1.4;padding:0 10px;white-space:normal}
   /* vertical stacked main-menu buttons (same size, one under another) */
@@ -589,6 +622,48 @@
 </style>
 </head>
 <body>
+<svg id="icSprite" width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-home" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M4.5 10.2V20h5.2v-5.6h4.6V20h5.2v-9.8L12 4z"/><path d="M2.8 11.5 12 3.8l9.2 7.7"/></symbol><symbol id="i-vol" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M3.5 9h4l5-4.2v14.4l-5-4.2h-4z"/><path d="M16.2 8.8a4.6 4.6 0 0 1 0 6.4M19.2 5.9a8.6 8.6 0 0 1 0 12.2"/></symbol><symbol id="i-vol-low" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M3.5 9h4l5-4.2v14.4l-5-4.2h-4z"/><path d="M16.2 8.8a4.6 4.6 0 0 1 0 6.4"/></symbol><symbol id="i-vol-off" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M3.5 9h4l5-4.2v14.4l-5-4.2h-4z"/><path d="m16.5 9.5 5 5M21.5 9.5l-5 5"/></symbol><symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 13.5 4 9l4.5-4.5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H10"/></symbol><symbol id="i-fit" viewBox="0 0 24 24"><rect fill="currentColor" fill-opacity=".2" stroke="none" x="7.5" y="7.5" width="9" height="9" rx="1.5"/><path d="M3.5 8.5v-5h5M20.5 8.5v-5h-5M3.5 15.5v5h5M20.5 15.5v5h-5"/></symbol><symbol id="i-bulb" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M12 2.8a6.6 6.6 0 0 0-4 11.9c.7.5 1 1.2 1 2v.6h6v-.6c0-.8.3-1.5 1-2a6.6 6.6 0 0 0-4-11.9z"/><path d="M9.5 20h5M10.5 22.4h3"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M20.5 14.3A8.6 8.6 0 1 1 9.7 3.5a6.8 6.8 0 0 0 10.8 10.8z"/></symbol><symbol id="i-eraser" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M13.6 4.2a2 2 0 0 1 2.8 0l3.4 3.4a2 2 0 0 1 0 2.8l-8.6 8.6H7.6l-3.4-3.4a2 2 0 0 1 0-2.8z"/><path d="m8.6 9.2 6.2 6.2M11.2 19h9.3"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="9.2"/><path d="m7.8 12.4 2.9 2.9 5.6-5.8"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle fill="currentColor" fill-opacity=".2" cx="9" cy="8" r="3.6"/><path fill="currentColor" fill-opacity=".2" d="M2.5 20.2a6.5 6.5 0 0 1 13 0z"/><path d="M15.6 4.6a3.6 3.6 0 0 1 0 6.9M18.2 14.3a6.6 6.6 0 0 1 3.3 5.9"/></symbol><symbol id="i-user" viewBox="0 0 24 24"><circle fill="currentColor" fill-opacity=".2" cx="12" cy="8" r="4"/><path fill="currentColor" fill-opacity=".2" d="M4.5 20.5a7.5 7.5 0 0 1 15 0z"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M2.2 12S5.8 5 12 5s9.8 7 9.8 7-3.6 7-9.8 7-9.8-7-9.8-7z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-save" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M4 5.5A2 2 0 0 1 6 3.5h10.3l3.7 3.7V18.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M8 3.5v4.5h7V3.5M7.5 20.5v-6h9v6"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M19.15 10.55 L21.52 10.76 L21.52 13.24 L19.15 13.45 L18.08 16.03 L19.61 17.85 L17.85 19.61 L16.03 18.08 L13.45 19.15 L13.24 21.52 L10.76 21.52 L10.55 19.15 L7.97 18.08 L6.15 19.61 L4.39 17.85 L5.92 16.03 L4.85 13.45 L2.48 13.24 L2.48 10.76 L4.85 10.55 L5.92 7.97 L4.39 6.15 L6.15 4.39 L7.97 5.92 L10.55 4.85 L10.76 2.48 L13.24 2.48 L13.45 4.85 L16.03 5.92 L17.85 4.39 L19.61 6.15 L18.08 7.97Z"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-dice" viewBox="0 0 24 24"><rect fill="currentColor" fill-opacity=".2" x="3.5" y="3.5" width="17" height="17" rx="4"/><circle fill="currentColor" stroke="none" cx="8.4" cy="8.4" r="1.5"/><circle fill="currentColor" stroke="none" cx="15.6" cy="8.4" r="1.5"/><circle fill="currentColor" stroke="none" cx="12" cy="12" r="1.5"/><circle fill="currentColor" stroke="none" cx="8.4" cy="15.6" r="1.5"/><circle fill="currentColor" stroke="none" cx="15.6" cy="15.6" r="1.5"/></symbol><symbol id="i-reset" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3L3.5 8.3"/><path d="M3.5 3.5v4.8h4.8"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M2.8 5.6c2.7-1.5 5.8-1.5 9.2.6 3.4-2.1 6.5-2.1 9.2-.6v13.6c-2.7-1.4-5.8-1.4-9.2.6-3.4-2-6.5-2-9.2-.6z"/><path d="M12 6.2v13.6"/></symbol><symbol id="i-heart" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M12 20.3s-7.6-4.6-9.1-9.3C1.9 7.7 4 4.6 7.2 4.6c2 0 3.6 1.1 4.8 2.8 1.2-1.7 2.8-2.8 4.8-2.8 3.2 0 5.3 3.1 4.3 6.4-1.5 4.7-9.1 9.3-9.1 9.3z"/></symbol><symbol id="i-monitor" viewBox="0 0 24 24"><rect fill="currentColor" fill-opacity=".2" x="2.5" y="4" width="19" height="13" rx="2.2"/><path d="M8 21h8M12 17v4"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="9.3"/><path d="M2.7 12h18.6M12 2.7c2.6 2.6 3.9 5.7 3.9 9.3s-1.3 6.7-3.9 9.3c-2.6-2.6-3.9-5.7-3.9-9.3s1.3-6.7 3.9-9.3z"/></symbol><symbol id="i-swords" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M14.5 17.5 3.5 6.5v-3h3l11 11z"/><path fill="currentColor" fill-opacity=".2" d="m14.5 6.5 3-3h3v3l-3 3z"/><path d="m13 19 6-6M16.3 16.3 20 20M19 21l2-2M5 13l6 6M7.7 16.3 4 20M3 19l2 2"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M7 4.8v14.4a1 1 0 0 0 1.5.9l11.2-7.2a1 1 0 0 0 0-1.8L8.5 3.9A1 1 0 0 0 7 4.8z"/></symbol><symbol id="i-radio" viewBox="0 0 24 24"><circle fill="currentColor" stroke="none" cx="12" cy="12" r="2.2"/><path d="M8.6 15.4a4.8 4.8 0 0 1 0-6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><circle fill="currentColor" fill-opacity=".2" cx="7.8" cy="16.2" r="4.6"/><path d="M11.1 12.9 20.5 3.5M16.6 7.4l3 3M14.1 9.9l2.4 2.4"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol><symbol id="i-clip" viewBox="0 0 24 24"><rect fill="currentColor" fill-opacity=".2" x="4.8" y="4.5" width="14.4" height="17" rx="2.2"/><rect x="8.6" y="2.6" width="6.8" height="3.8" rx="1.2"/><path d="M8.6 11.5h6.8M8.6 15.5h4.5"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M3 7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect fill="currentColor" fill-opacity=".2" x="4.5" y="10.5" width="15" height="10.5" rx="2.2"/><path d="M8 10.5V7.6a4 4 0 0 1 8 0v2.9"/><path d="M12 14.6v2.4"/></symbol><symbol id="i-unlock" viewBox="0 0 24 24"><rect fill="currentColor" fill-opacity=".2" x="4.5" y="10.5" width="15" height="10.5" rx="2.2"/><path d="M8 10.5V7.6a4 4 0 0 1 7.8-1.3"/><path d="M12 14.6v2.4"/></symbol><symbol id="i-bug" viewBox="0 0 24 24"><rect fill="currentColor" fill-opacity=".2" x="7" y="7.5" width="10" height="13" rx="5"/><path d="M9.2 7.8a2.8 2.8 0 0 1 5.6 0M12 11v9.4M3 13.5h4M17 13.5h4M4 8.5l3 2M20 8.5l-3 2M4 19.5l3-2M20 19.5l-3-2"/></symbol><symbol id="i-palette" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M12 2.8a9.2 9.2 0 1 0 0 18.4c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.7 1.8-1.7h2.2a4.5 4.5 0 0 0 4.5-4.5C21.3 6.6 17.1 2.8 12 2.8z"/><circle fill="currentColor" stroke="none" cx="7.4" cy="11.6" r="1.4"/><circle fill="currentColor" stroke="none" cx="9.6" cy="7.4" r="1.4"/><circle fill="currentColor" stroke="none" cx="14.6" cy="7.4" r="1.4"/></symbol><symbol id="i-target" viewBox="0 0 24 24"><circle fill="currentColor" fill-opacity=".2" cx="12" cy="12" r="9.2"/><circle cx="12" cy="12" r="5.2"/><circle fill="currentColor" stroke="none" cx="12" cy="12" r="1.8"/></symbol><symbol id="i-pad" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M7.2 6.5h9.6a5 5 0 0 1 4.9 6l-1 4.9a2.6 2.6 0 0 1-4.5 1.2l-1.8-2.1H9.6l-1.8 2.1a2.6 2.6 0 0 1-4.5-1.2l-1-4.9a5 5 0 0 1 4.9-6z"/><path d="M7.5 9.8v4M5.5 11.8h4"/><circle fill="currentColor" stroke="none" cx="15.6" cy="10.7" r="1.2"/><circle fill="currentColor" stroke="none" cx="17.6" cy="12.9" r="1.2"/></symbol><symbol id="i-trophy" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M7 3.5h10v6.3a5 5 0 0 1-10 0z"/><path d="M7 5.5H4.3a2.7 2.7 0 0 0 3 4.6M17 5.5h2.7a2.7 2.7 0 0 1-3 4.6M12 14.8v3.4M8 21h8M9.2 21c0-1.6 1.2-2.8 2.8-2.8s2.8 1.2 2.8 2.8"/></symbol><symbol id="i-timer" viewBox="0 0 24 24"><circle fill="currentColor" fill-opacity=".2" cx="12" cy="13.5" r="8"/><path d="M12 13.5V9.6M9.8 2.5h4.4M12 2.5v3M18.4 6.9l1.4-1.4"/></symbol><symbol id="i-spark" viewBox="0 0 24 24"><path fill="currentColor" fill-opacity=".2" d="M12 3c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5C9.4 8.9 11.4 6.9 12 3z"/><path d="M18.5 15.5v4M16.5 17.5h4"/></symbol></defs></svg>
+<script>
+"use strict";   // (double quotes on purpose: the dev-tool builders key on the main script's first 'use strict')
+// ---------- icons (see the icon-set CSS block) ----------
+// ic(name, cls) → SVG markup for one icon of the sprite in #icSprite.
+function ic(name, cls){
+  return '<svg class="ic ic-' + name + (cls ? ' ' + cls : '') + '" aria-hidden="true" focusable="false"><use href="#i-' + name + '"/></svg>';
+}
+// swap every static <i class="ic" data-ic="…"> placeholder for its SVG
+function hydrateIcons(root){
+  for (const el of (root || document).querySelectorAll('i[data-ic]')) {
+    const t = document.createElement('template');
+    t.innerHTML = ic(el.dataset.ic, [...el.classList].filter(c => c !== 'ic').join(' '));
+    el.replaceWith(t.content.firstChild);
+  }
+}
+// paint an icon onto a 2D canvas (card thumbnails) from the same sprite geometry
+function drawIconOnCanvas(cx, name, x, y, size, col){
+  const sym = document.getElementById('i-' + name);
+  if (!sym) return;
+  cx.save();
+  cx.translate(x, y); cx.scale(size / 24, size / 24);
+  cx.lineWidth = 2; cx.lineCap = 'round'; cx.lineJoin = 'round';
+  cx.strokeStyle = cx.fillStyle = col;
+  for (const n of sym.children) {
+    let p;
+    if (n.tagName === 'path') p = new Path2D(n.getAttribute('d'));
+    else if (n.tagName === 'rect') {
+      p = new Path2D();
+      const [rx, ry, w, h, r] = ['x', 'y', 'width', 'height', 'rx'].map(a => +n.getAttribute(a) || 0);
+      if (p.roundRect) p.roundRect(rx, ry, w, h, r); else p.rect(rx, ry, w, h);
+    } else if (n.tagName === 'circle') {
+      p = new Path2D();
+      p.arc(+n.getAttribute('cx'), +n.getAttribute('cy'), +n.getAttribute('r'), 0, Math.PI * 2);
+    } else continue;
+    const fill = n.getAttribute('fill'), op = n.getAttribute('fill-opacity');
+    if (fill === 'currentColor') { cx.globalAlpha = op ? +op : 1; cx.fill(p); cx.globalAlpha = 1; }
+    if (n.getAttribute('stroke') !== 'none') cx.stroke(p);
+  }
+  cx.restore();
+}
+</script>
 
 <canvas id="game"></canvas>
 
@@ -599,24 +674,24 @@
     <span id="progressTxt">0%</span>
     <span id="hudMapName"></span>
     <span class="hud-sep">·</span>
-    <span id="timer" title="Total time spent on this canvas. Pauses when you leave, resumes when you return">⏱ 00:00</span>
+    <span id="timer" title="Total time spent on this canvas. Pauses when you leave, resumes when you return"><i class="ic mute" data-ic="timer"></i> <span id="timerTxt">00:00</span></span>
     <span class="hud-sep" id="hudMistakeSep" style="display:none">·</span>
     <span id="mistakes" style="display:none"></span>
   </div>
 
   <div class="hud-controls">
-    <button id="btnMenu" title="Home menu: switch canvas, difficulty or mode">🏠 Menu</button>
+    <button id="btnMenu" title="Home menu: switch canvas, difficulty or mode"><i class="ic" data-ic="home"></i> Menu</button>
     <div id="musicCtl">
-      <button id="btnMusic" class="icon" aria-label="Mute or unmute the music" title="Music: click to mute / unmute">🔊</button>
+      <button id="btnMusic" class="icon" aria-label="Mute or unmute the music" title="Music: click to mute / unmute"><i class="ic" data-ic="vol"></i></button>
       <div id="musicPop"><div class="musicPill"><input id="musicVol" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Music volume" title="Music volume"></div></div>
     </div>
     <select id="selDiff" title="Difficulty: clues are rewoven, your stitches stay"></select>
-    <button id="btnUndo" class="icon" title="Undo (Ctrl+Z)">↶</button>
-    <button id="btnHint" class="primary" title="Hint (H)">💡 Hint</button>
+    <button id="btnUndo" class="icon" title="Undo (Ctrl+Z)"><i class="ic" data-ic="undo"></i></button>
+    <button id="btnHint" class="primary" title="Hint (H)"><i class="ic" data-ic="bulb"></i> Hint</button>
     <div class="zoomSeg">
-      <button id="btnZoomOut" title="Zoom out (−)">−</button>
-      <button id="btnZoomIn" title="Zoom in (+)">+</button>
-      <button id="btnFit" title="Fit to view (F)">⛶</button>
+      <button id="btnZoomOut" title="Zoom out (−)" aria-label="Zoom out"><i class="ic" data-ic="minus"></i></button>
+      <button id="btnZoomIn" title="Zoom in (+)" aria-label="Zoom in"><i class="ic" data-ic="plus"></i></button>
+      <button id="btnFit" title="Fit to view (F)" aria-label="Fit to view"><i class="ic" data-ic="fit"></i></button>
     </div>
     <button id="btnOverflow" title="More" aria-haspopup="true" aria-expanded="false">⋯</button>
   </div>
@@ -625,19 +700,19 @@
 </div>
 
 <div id="overflowMenu">
-  <button class="ov-item" id="btnBrush" title="Touch brush: what a tap or drag places (tap to flip)" style="display:none"><span class="ov-ico">💡</span>Light</button>
-  <button class="ov-item" id="btnClearMistakes" title="Sweep away every incorrect tile" disabled><span class="ov-ico">🧹</span>Clear errors</button>
-  <button class="ov-item" id="btnSolve"><span class="ov-ico">✓</span>Solve</button>
-  <button class="ov-item" id="btnMP" title="Play with others: local split-screen or online"><span class="ov-ico">👥</span>Multiplayer</button>
-  <button class="ov-item" id="btnWatch" title="Watch your partners' views" style="display:none"><span class="ov-ico">⊟</span>Watch</button>
-  <button class="ov-item" id="btnShare" title="Save your progress, or share it with a friend"><span class="ov-ico">💾</span>Save or share</button>
-  <button class="ov-item" id="btnOptions" title="Options: interface colour, music, difficulty, controller"><span class="ov-ico">⚙</span>Options</button>
-  <button class="ov-item" id="btnReweave" title="Weave a brand-new puzzle from this same painting"><span class="ov-ico">🎲</span>New weave</button>
-  <button class="ov-item ov-danger" id="btnReset"><span class="ov-ico">↺</span>Reset this canvas</button>
+  <button class="ov-item" id="btnBrush" title="Touch brush: what a tap or drag places (tap to flip)" style="display:none"><i class="ic tile" data-ic="sun"></i><span>Light</span></button>
+  <button class="ov-item" id="btnClearMistakes" title="Sweep away every incorrect tile" disabled><i class="ic tile" data-ic="eraser"></i><span>Clear errors</span></button>
+  <button class="ov-item" id="btnSolve"><i class="ic tile" data-ic="check"></i><span>Solve</span></button>
+  <button class="ov-item" id="btnMP" title="Play with others: local split-screen or online"><i class="ic tile" data-ic="users"></i><span>Multiplayer</span></button>
+  <button class="ov-item" id="btnWatch" title="Watch your partners' views" style="display:none"><i class="ic tile" data-ic="eye"></i><span>Watch</span></button>
+  <button class="ov-item" id="btnShare" title="Save your progress, or share it with a friend"><i class="ic tile" data-ic="save"></i><span>Save or share</span></button>
+  <button class="ov-item" id="btnOptions" title="Options: interface colour, music, difficulty, controller"><i class="ic tile" data-ic="gear"></i><span>Options</span></button>
+  <button class="ov-item" id="btnReweave" title="Weave a brand-new puzzle from this same painting"><i class="ic tile" data-ic="dice"></i><span>New weave</span></button>
+  <button class="ov-item ov-danger" id="btnReset"><i class="ic tile" data-ic="reset"></i><span>Reset this canvas</span></button>
 </div>
 
 <div id="hudLegend">
-  <button class="hud-legend-btn" id="btnHelpLegend" title="How to play">📖 How to play</button><span class="hud-sep">·</span><button class="hud-legend-btn gold" id="btnSudokuHelp" title="What is sudoku?">gold: sudoku</button><span class="hud-sep">·</span><button class="hud-legend-btn teal" id="btnPicrossHelp" title="What is picross?">teal: picross</button>
+  <button class="hud-legend-btn" id="btnHelpLegend" title="How to play"><i class="ic" data-ic="book"></i> How to play</button><span class="hud-sep">·</span><button class="hud-legend-btn gold" id="btnSudokuHelp" title="What is sudoku?">gold: sudoku</button><span class="hud-sep">·</span><button class="hud-legend-btn teal" id="btnPicrossHelp" title="What is picross?">teal: picross</button>
 </div>
 
 <div id="menuScreen">
@@ -648,16 +723,16 @@
     <div class="menuView" id="menuHome">
       <p class="menuTag">A stitch-by-numbers canvas. Choose how you'd like to play.</p>
       <div class="menuStack">
-        <button class="menuStackBtn" id="menuContinue" style="display:none">Continue<small></small></button>
-        <button class="menuStackBtn secondary" id="menuSolo">Single Player<small></small></button>
-        <button class="menuStackBtn secondary" id="menuCoop">Co-op<small>Split-screen for 2–4, or online with a code</small></button>
-        <button class="menuStackBtn secondary" id="menuPvp">Versus<small>Race a friend for the canvas, split-screen or online</small></button>
+        <button class="menuStackBtn" id="menuContinue" style="display:none"><i class="ic" data-ic="play"></i> Continue<small></small></button>
+        <button class="menuStackBtn secondary" id="menuSolo"><i class="ic" data-ic="user"></i> Single Player<small></small></button>
+        <button class="menuStackBtn secondary" id="menuCoop"><i class="ic" data-ic="users"></i> Co-op<small>Split-screen for 2–4, or online with a code</small></button>
+        <button class="menuStackBtn secondary" id="menuPvp"><i class="ic" data-ic="swords"></i> Versus<small>Race a friend for the canvas, split-screen or online</small></button>
         <div class="menuOptCredRow">
-          <button class="menuRowBtn" id="menuOptions">⚙ Options</button>
-          <button class="menuRowBtn" id="menuCredits">Credits</button>
+          <button class="menuRowBtn" id="menuOptions"><i class="ic" data-ic="gear"></i> Options</button>
+          <button class="menuRowBtn" id="menuCredits"><i class="ic" data-ic="heart"></i> Credits</button>
         </div>
       </div>
-      <div class="menuFoot"><button id="menuHelp" class="menuLink">📖 How to play</button></div>
+      <div class="menuFoot"><button id="menuHelp" class="menuLink"><i class="ic" data-ic="book"></i> How to play</button></div>
     </div>
 
     <div class="menuView" id="menuCreditsView" style="display:none">
@@ -669,43 +744,43 @@
         <p><b>Created by</b><br>Mario Molnar</p>
         <p><b>Built with</b><br>Vanilla JavaScript, HTML &amp; CSS, no libraries, a single file.</p>
         <p><b>Music</b><br>“Chill,” a gentle one-hour loop.</p>
-        <p class="cr-thanks">Thanks for playing 💜</p>
+        <p class="cr-thanks">Thanks for playing <i class="ic" data-ic="heart"></i></p>
       </div>
     </div>
 
     <div class="menuView" id="menuCoopMode" style="display:none">
       <button class="menuBack" data-back="home">← Back</button>
-      <h2 class="menuH2">👥 Co-op</h2>
+      <h2 class="menuH2"><i class="ic" data-ic="users"></i> Co-op</h2>
       <div class="menuBig">
-        <button class="menuChoice" id="menuLocal"><span class="mc-ico">🖥</span><span class="mc-t">Local co-op</span><span class="mc-s">2–4 players on one screen (split view)</span></button>
-        <button class="menuChoice" id="menuOnline"><span class="mc-ico">🌐</span><span class="mc-t">Online co-op</span><span class="mc-s">Play the same board over the internet</span></button>
+        <button class="menuChoice" id="menuLocal"><i class="ic tile lg" data-ic="monitor"></i><span class="mc-t">Local co-op</span><span class="mc-s">2–4 players on one screen (split view)</span></button>
+        <button class="menuChoice" id="menuOnline"><i class="ic tile lg" data-ic="globe"></i><span class="mc-t">Online co-op</span><span class="mc-s">Play the same board over the internet</span></button>
       </div>
     </div>
 
     <div class="menuView" id="menuPvpMode" style="display:none">
       <button class="menuBack" data-back="home">← Back</button>
-      <h2 class="menuH2">⚔ Versus</h2>
+      <h2 class="menuH2"><i class="ic" data-ic="swords"></i> Versus</h2>
       <div class="menuBig">
-        <button class="menuChoice" id="menuPvpLocal"><span class="mc-ico">🖥</span><span class="mc-t">Local versus</span><span class="mc-s">2–4 on one screen, sharing one canvas: every region goes to whoever stitched most of it</span></button>
-        <button class="menuChoice" id="menuPvpOnline"><span class="mc-ico">🌐</span><span class="mc-t">Online versus</span><span class="mc-s">Same puzzle, separate canvases, over the internet. You see their pace, never their answers</span></button>
+        <button class="menuChoice" id="menuPvpLocal"><i class="ic tile lg" data-ic="monitor"></i><span class="mc-t">Local versus</span><span class="mc-s">2–4 on one screen, sharing one canvas: every region goes to whoever stitched most of it</span></button>
+        <button class="menuChoice" id="menuPvpOnline"><i class="ic tile lg" data-ic="globe"></i><span class="mc-t">Online versus</span><span class="mc-s">Same puzzle, separate canvases, over the internet. You see their pace, never their answers</span></button>
       </div>
     </div>
 
     <div class="menuView" id="menuPvpOnlineChoice" style="display:none">
       <button class="menuBack" data-back="pvpMode">← Back</button>
-      <h2 class="menuH2">🌐 Online versus</h2>
+      <h2 class="menuH2"><i class="ic" data-ic="globe"></i> Online versus</h2>
       <div class="menuBig">
-        <button class="menuChoice" id="menuPvpHostPick"><span class="mc-ico">📡</span><span class="mc-t">Host a match</span><span class="mc-s">Pick the canvas and the rules, get a code to share</span></button>
-        <button class="menuChoice" id="menuPvpJoinPick"><span class="mc-ico">🔑</span><span class="mc-t">Join a match</span><span class="mc-s">Enter a friend's code and race them on their canvas</span></button>
+        <button class="menuChoice" id="menuPvpHostPick"><i class="ic tile lg" data-ic="radio"></i><span class="mc-t">Host a match</span><span class="mc-s">Pick the canvas and the rules, get a code to share</span></button>
+        <button class="menuChoice" id="menuPvpJoinPick"><i class="ic tile lg" data-ic="key"></i><span class="mc-t">Join a match</span><span class="mc-s">Enter a friend's code and race them on their canvas</span></button>
       </div>
     </div>
 
     <div class="menuView" id="menuOnlineChoice" style="display:none">
       <button class="menuBack" data-back="onlineAuto">← Back</button>
-      <h2 class="menuH2">🌐 Online co-op</h2>
+      <h2 class="menuH2"><i class="ic" data-ic="globe"></i> Online co-op</h2>
       <div class="menuBig">
-        <button class="menuChoice" id="menuHostPick"><span class="mc-ico">📡</span><span class="mc-t">Host a game</span><span class="mc-s">Pick a canvas, get a code to share</span></button>
-        <button class="menuChoice" id="menuJoinPick"><span class="mc-ico">🔑</span><span class="mc-t">Join a game</span><span class="mc-s">Enter a friend's code, you'll play their board</span></button>
+        <button class="menuChoice" id="menuHostPick"><i class="ic tile lg" data-ic="radio"></i><span class="mc-t">Host a game</span><span class="mc-s">Pick a canvas, get a code to share</span></button>
+        <button class="menuChoice" id="menuJoinPick"><i class="ic tile lg" data-ic="key"></i><span class="mc-t">Join a game</span><span class="mc-s">Enter a friend's code, you'll play their board</span></button>
       </div>
     </div>
 
@@ -714,16 +789,16 @@
       <div class="gridHead">
         <div class="gridBrand">ONE MORE TILE<small>the emergent canvas</small></div>
         <div class="gridHeadBtns">
-          <button class="ghostPill" id="menuGridOptions">⚙ Options</button>
-          <button class="ghostPill accent" id="menuGridHelp">📖 How to play</button>
+          <button class="ghostPill" id="menuGridOptions"><i class="ic" data-ic="gear"></i> Options</button>
+          <button class="ghostPill accent" id="menuGridHelp"><i class="ic" data-ic="book"></i> How to play</button>
         </div>
       </div>
       <div class="modeRow">
         <button class="modePill" data-mode="solo">Single player</button>
-        <button class="modePill" data-mode="local">🖥 Local co-op</button>
-        <button class="modePill" data-mode="online">🌐 Online co-op</button>
-        <button class="modePill" data-mode="pvpLocal">⚔ Local versus</button>
-        <button class="modePill" data-mode="pvpOnline">⚔ Online versus</button>
+        <button class="modePill" data-mode="local"><i class="ic" data-ic="monitor"></i> Local co-op</button>
+        <button class="modePill" data-mode="online"><i class="ic" data-ic="globe"></i> Online co-op</button>
+        <button class="modePill" data-mode="pvpLocal"><i class="ic" data-ic="swords"></i> Local versus</button>
+        <button class="modePill" data-mode="pvpOnline"><i class="ic" data-ic="swords"></i> Online versus</button>
         <div class="menuStep" id="menuPlayerStep" style="display:none">
           <span class="menuOptLbl" id="menuStepLbl">Players</span>
           <button id="menuStepMinus">−</button>
@@ -755,7 +830,7 @@
       <div class="mapGrid" id="mapGrid"></div>
     </div>
 
-    <button class="menuClose" id="menuClose" title="Back to your canvas" style="display:none">✕</button>
+    <button class="menuClose" id="menuClose" title="Back to your canvas" aria-label="Back to your canvas" style="display:none"><i class="ic" data-ic="x"></i></button>
   </div>
 </div>
 
@@ -952,7 +1027,7 @@
 
 <div class="overlay" id="pvpLobbyModal">
   <div class="card" style="max-width:min(520px, calc(100vw - 24px))">
-    <h2>⚔ <span id="pvpLobbyTitle">Match</span></h2>
+    <h2><i class="ic" data-ic="swords"></i> <span id="pvpLobbyTitle">Match</span></h2>
     <p id="pvpLobbyBlurb" style="opacity:.85"></p>
     <div id="pvpLobbyOnline" style="display:none;text-align:left">
       <label id="pvpLoopWrap" style="display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);margin:6px 0 10px">
@@ -962,7 +1037,7 @@
         <p style="margin:10px 0 4px"><b>Your code</b>, send it to whoever you're racing</p>
         <div style="display:flex;gap:8px;margin-bottom:8px">
           <input id="pvpLobbyCode" readonly style="flex:1;font-family:ui-monospace,monospace">
-          <button id="pvpCopyCode">📋</button>
+          <button id="pvpCopyCode" aria-label="Copy code"><i class="ic" data-ic="clip"></i></button>
         </div>
         <p style="margin:12px 0 6px"><b>Players</b></p>
         <div id="pvpLobbySeats"></div>
@@ -989,7 +1064,7 @@
 
 <div class="overlay" id="pinModal">
   <div class="card" style="max-width:340px">
-    <h2>🔒 Solver locked</h2>
+    <h2><i class="ic" data-ic="lock"></i> Solver locked</h2>
     <p>The auto-solver is gated. Enter the PIN to unlock it for this session.</p>
     <input type="password" id="pinInput" inputmode="numeric" autocomplete="off" maxlength="8"
       placeholder="PIN" style="width:140px;text-align:center;letter-spacing:6px;font-size:18px;
@@ -1006,7 +1081,7 @@
      .overlay scrim listener is wired once at parse time. -->
 <div class="overlay" id="unlockModal">
   <div class="card" style="max-width:380px">
-    <h2>🔒 <span id="unlockName">Private canvas</span></h2>
+    <h2><i class="ic" data-ic="lock"></i> <span id="unlockName">Private canvas</span></h2>
     <p>This canvas is private. Enter its access code to open it.</p>
     <form id="unlockForm" autocomplete="off" onsubmit="return false">
       <input type="password" id="unlockInput" inputmode="numeric" autocomplete="off" maxlength="32"
@@ -1029,10 +1104,10 @@
 <div class="overlay" id="solveModal">
   <div class="card">
     <h2>Let the needle work itself?</h2>
-    <p>“This region” is the one you last stitched or typed on, solved together with any sudoku or picross it touches. The whole canvas solves region by region, skipping anything already done. The 🐞 option solves that same region but stops one square short in each puzzle, handy for testing the final-move completion.</p>
+    <p>“This region” is the one you last stitched or typed on, solved together with any sudoku or picross it touches. The whole canvas solves region by region, skipping anything already done. The <i class="ic" data-ic="bug"></i> option solves that same region but stops one square short in each puzzle, handy for testing the final-move completion.</p>
     <div class="btns">
       <button class="primary" id="btnSolveRegion">Solve this region</button>
-      <button id="btnSolveRegionDebug">🐞 …but leave one square in each</button>
+      <button id="btnSolveRegionDebug"><i class="ic" data-ic="bug"></i> …but leave one square in each</button>
       <button id="btnSolveAll">Solve the whole canvas</button>
       <button id="btnCancelSolve">Cancel</button>
     </div>
@@ -1042,11 +1117,11 @@
 <div class="overlay" id="optionsModal">
   <div class="opt-dialog">
     <div class="opt-rail">
-      <div class="opt-rail-title">⚙ Options</div>
-      <button class="opt-navitem" data-pane="colour">🎨 Colour</button>
-      <button class="opt-navitem" data-pane="music">🔊 Music</button>
-      <button class="opt-navitem" data-pane="difficulty">🎯 Difficulty</button>
-      <button class="opt-navitem" data-pane="controller">🎮 Controller</button>
+      <div class="opt-rail-title"><i class="ic" data-ic="gear"></i> Options</div>
+      <button class="opt-navitem" data-pane="colour"><i class="ic tile sm" data-ic="palette"></i> Colour</button>
+      <button class="opt-navitem" data-pane="music"><i class="ic tile sm" data-ic="vol"></i> Music</button>
+      <button class="opt-navitem" data-pane="difficulty"><i class="ic tile sm" data-ic="target"></i> Difficulty</button>
+      <button class="opt-navitem" data-pane="controller"><i class="ic tile sm" data-ic="pad"></i> Controller</button>
       <span class="opt-rail-spacer"></span>
       <button class="primary opt-rail-done" id="btnCloseOptions">Done</button>
     </div>
@@ -1090,7 +1165,7 @@
       <div class="opt-pane-section" id="optPaneMusic" style="display:none">
         <div class="opt-pane-h">Music</div>
         <div class="opt-inline">
-          <button id="optMute">🔊 On</button>
+          <button id="optMute"><i class="ic" data-ic="vol"></i> On</button>
           <input type="range" id="optVol" min="0" max="1" step="0.01" aria-label="Music volume">
         </div>
       </div>
@@ -1102,7 +1177,7 @@
       </div>
 
       <div class="opt-pane-section" id="optPaneController" style="display:none">
-        <div class="opt-pane-h">🎮 Controller</div>
+        <div class="opt-pane-h">Controller</div>
         <p id="padStatus" class="opt-pane-copy" style="margin-bottom:14px">No controller detected. Connect one and press any button.</p>
         <div style="display:flex;justify-content:flex-end;gap:24px;padding:0 2px;margin-bottom:8px;font-size:11px;color:var(--text);font-weight:700">
           <span style="display:flex;gap:14px">
@@ -1126,12 +1201,12 @@
 
 <div class="overlay" id="mpModal">
   <div class="card">
-    <h2>👥 Multiplayer</h2>
+    <h2><i class="ic" data-ic="users"></i> Multiplayer</h2>
     <div id="mpIdle">
       <p>Play together on one screen, or online with friends.</p>
       <div class="btns">
-        <button class="primary" id="btnPickLocal">👥 Local co-op</button>
-        <button id="btnPickOnline">🌐 Online co-op</button>
+        <button class="primary" id="btnPickLocal"><i class="ic" data-ic="monitor"></i> Local co-op</button>
+        <button id="btnPickOnline"><i class="ic" data-ic="globe"></i> Online co-op</button>
         <button id="btnCloseMP">Close</button>
       </div>
     </div>
@@ -1145,7 +1220,7 @@
     <div id="mpOnlineActive" style="display:none">
       <p>You're in an online session.</p>
       <div id="mpGuestSave" style="display:none;margin-bottom:14px">
-        <button id="btnSaveToLocal">💾 Keep this board as my own</button>
+        <button id="btnSaveToLocal"><i class="ic" data-ic="save"></i> Keep this board as my own</button>
         <p style="font-size:12px;color:var(--muted);margin:8px 0 0">Saves the current co-op board as your solo progress for <b>this map only</b>, so you can continue on your own later. Your other maps stay exactly as they are.</p>
         <div id="mpSaveConfirm" style="display:none;margin-top:10px">
           <p style="font-size:13px;color:var(--text);margin-bottom:8px">Overwrite your solo save for this map with the current co-op board?</p>
@@ -1165,7 +1240,7 @@
 
 <div class="overlay" id="coopModal">
   <div class="card">
-    <h2>👥 Local co-op</h2>
+    <h2><i class="ic" data-ic="monitor"></i> Local co-op</h2>
     <p>Pick how many can play on this screen. <b>Player 1 keeps the mouse &amp; keyboard</b>; everyone else presses any button on a controller to claim a spot, and they can join now or partway through. Each gets their own cursor, pan and zoom on a split screen.</p>
     <div style="display:flex;align-items:center;justify-content:center;gap:14px;margin:10px 0 16px">
       <span style="font-size:13px;color:var(--muted)">Up to</span>
@@ -1183,8 +1258,8 @@
 
 <div class="overlay" id="onlineModal">
   <div class="card" style="max-width:min(560px, calc(100vw - 24px))">
-    <h2>🌐 Online co-op</h2>
-    <p>Play this exact board with a friend over the internet: share the code, hop on Discord, and solve together. Their edits and cursor show up live; press <b>⊟ Watch</b> any time to peek at their view.</p>
+    <h2><i class="ic" data-ic="globe"></i> Online co-op</h2>
+    <p>Play this exact board with a friend over the internet: share the code, hop on Discord, and solve together. Their edits and cursor show up live; press <b><i class="ic" data-ic="eye"></i> Watch</b> any time to peek at their view.</p>
     <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin:4px 0 12px">
       <span style="font-size:13px;color:var(--muted)">Host, allow up to</span>
       <button id="btnGuestMinus" style="width:34px">−</button>
@@ -1202,7 +1277,7 @@
       <p style="font-size:13px;margin-bottom:6px"><b>Your code</b>, send it to your friend</p>
       <div style="display:flex;gap:8px;margin-bottom:6px">
         <input id="onlineCode" readonly style="flex:1;background:rgba(255,255,255,.7);border:1px solid var(--panel-border);border-radius:8px;padding:8px 10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--text)">
-        <button id="btnCopyCode">📋</button>
+        <button id="btnCopyCode" aria-label="Copy code"><i class="ic" data-ic="clip"></i></button>
       </div>
       <p id="onlineHostStatus" style="font-size:12px;color:var(--muted)"></p>
     </div>
@@ -1222,7 +1297,7 @@
 
 <div class="overlay" id="reweaveModal">
   <div class="card">
-    <h2>🎲 Weave a new puzzle?</h2>
+    <h2><i class="ic" data-ic="dice"></i> Weave a new puzzle?</h2>
     <p>This keeps the painting, its regions and its plots exactly as they are, and weaves a
        <b>completely new puzzle</b> across them: new solution, new clues, new sudoku and picross.</p>
     <p style="font-size:13px;color:var(--muted)">Your progress on the original is <b>kept separately</b> and waiting
@@ -1249,20 +1324,20 @@
 
 <div class="overlay" id="shareModal">
   <div class="card" style="max-width:min(600px, calc(100vw - 24px))">
-    <h2>💾 Save this canvas</h2>
+    <h2><i class="ic" data-ic="save"></i> Save this canvas</h2>
     <p>Save your progress as a code or file so you can back it up or move it to another device. You can also share it with a friend to hand them your board, but importing it <b>replaces</b> whatever progress they had on this map.</p>
     <p style="margin-bottom:6px;text-align:left;font-size:13px;color:var(--text)"><b>Your code</b>, copy it to save or share</p>
     <textarea id="shareOut" readonly style="width:100%;height:84px;resize:none;background:rgba(255,255,255,.7);border:1px solid var(--panel-border);border-radius:8px;padding:8px 10px;font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--text);word-break:break-all;margin-bottom:8px"></textarea>
     <div class="btns" style="margin-bottom:18px">
-      <button class="primary" id="btnShareCopy">📋 Copy code</button>
-      <button id="btnShareDownload">💾 Save as file</button>
+      <button class="primary" id="btnShareCopy"><i class="ic" data-ic="clip"></i> Copy code</button>
+      <button id="btnShareDownload"><i class="ic" data-ic="save"></i> Save as file</button>
     </div>
     <p style="margin-bottom:6px;text-align:left;font-size:13px;color:var(--text)"><b>Load a code</b>, paste one in, or open a saved file</p>
     <textarea id="shareIn" placeholder="Paste a shared code here…" style="width:100%;height:60px;resize:none;background:rgba(255,255,255,.7);border:1px solid var(--panel-border);border-radius:8px;padding:8px 10px;font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--text);word-break:break-all;margin-bottom:8px"></textarea>
     <input type="file" id="shareFile" accept=".npxs,.txt,text/plain" style="display:none">
     <div class="btns">
       <button class="primary" id="btnShareImport">Import this code</button>
-      <button id="btnShareUpload">📂 Open a file…</button>
+      <button id="btnShareUpload"><i class="ic" data-ic="folder"></i> Open a file…</button>
       <button id="btnCloseShare">Close</button>
     </div>
   </div>
@@ -1354,7 +1429,7 @@ const MAPS = [
   { id: "days-gone-by", name: "Days Gone By", src: null, seed: 424242, gw: 274, gh: 154, layout: "days-gone-by", locked: true },
   { id: "hammer-time", name: "HammerTime 🔨", src: IMG_SRC_11, seed: 424242, gw: 303, gh: 171, layout: "hammer-time" },
 ];
-const APP_VERSION = '0.36.2';   // shown bottom-right; keep in sync with CHANGELOG
+const APP_VERSION = '0.37.0';   // shown bottom-right; keep in sync with CHANGELOG
 // online co-op compatibility key. Peers may play together only if these match.
 // Bump ONLY when generation, the share/snapshot format, or the net protocol
 // changes — NOT for cosmetic releases — so friends on adjacent UI builds can
@@ -1513,11 +1588,11 @@ const PREVIEW_RLE = {
 // cross-referencing it forces). Patches stay provably line-solvable at every
 // tier — harder never means guessing.
 const DIFF = {
-  veryeasy: { redundancy: 0.65, passes: 1, extremeKeep: 1.0, zGivens: 1.5,  zSwaps: 0.25, pRuns: 0.8, pRounds: 1, basicOnly: true, label: '✿ Very Easy' },
-  easy:     { redundancy: 0.40, passes: 1, extremeKeep: 0.6, zGivens: 1.25, zSwaps: 0.5,  pRuns: 1.3, pRounds: 2, basicOnly: true, label: '☘ Easy' },
-  medium:   { redundancy: 0.20, passes: 1, extremeKeep: 0.3, zGivens: 1.0,  zSwaps: 1.0,  pRuns: 2.0, pRounds: 3, basicOnly: true, label: '⚖ Medium' },
-  hard:     { redundancy: 0.08, passes: 1, extremeKeep: 0.1, zGivens: 0.85, zSwaps: 1.5,  pRuns: 2.5, pRounds: 5, label: '🔥 Hard' },
-  veryhard: { redundancy: 0,    passes: 2, extremeKeep: 0,   zGivens: 0.7,  zSwaps: 2.0,  pRuns: 3.0, pRounds: 8, label: '💀 Very Hard' },
+  veryeasy: { redundancy: 0.65, passes: 1, extremeKeep: 1.0, zGivens: 1.5,  zSwaps: 0.25, pRuns: 0.8, pRounds: 1, basicOnly: true, label: 'Very Easy' },
+  easy:     { redundancy: 0.40, passes: 1, extremeKeep: 0.6, zGivens: 1.25, zSwaps: 0.5,  pRuns: 1.3, pRounds: 2, basicOnly: true, label: 'Easy' },
+  medium:   { redundancy: 0.20, passes: 1, extremeKeep: 0.3, zGivens: 1.0,  zSwaps: 1.0,  pRuns: 2.0, pRounds: 3, basicOnly: true, label: 'Medium' },
+  hard:     { redundancy: 0.08, passes: 1, extremeKeep: 0.1, zGivens: 0.85, zSwaps: 1.5,  pRuns: 2.5, pRounds: 5, label: 'Hard' },
+  veryhard: { redundancy: 0,    passes: 2, extremeKeep: 0,   zGivens: 0.7,  zSwaps: 2.0,  pRuns: 3.0, pRounds: 8, label: 'Very Hard' },
 };
 const DIFF_ORDER = ['veryeasy', 'easy', 'medium', 'hard', 'veryhard'];
 let difficulty = 'medium';
@@ -3553,7 +3628,7 @@ function setDifficulty(d){
       clearUndo();                     // clues changed; old snapshots no longer valid
       updateHUD();
       needsDraw = true;
-      toast('Difficulty: ' + DIFF[d].label.replace(/^\S+ /, '') + '. The clues have been rewoven. Your stitches are safe.', true);
+      toast('Difficulty: ' + DIFF[d].label + '. The clues have been rewoven. Your stitches are safe.', true);
       runPendingAfterGen();   // menu-queued action, if a same-map difficulty change triggered this
       setTimeout(maybeShowAdvanced, 520);
     }, hit);
@@ -4702,7 +4777,7 @@ function coopNote(msg, actionLabel, action, autoMs){
     b.onclick = () => { if (action) action(); el.remove(); };
     el.append(b);
   }
-  const x = document.createElement('button'); x.className = 'note-x'; x.textContent = '✕';
+  const x = document.createElement('button'); x.className = 'note-x'; x.innerHTML = ic('x'); x.setAttribute('aria-label', 'Dismiss');
   x.onclick = () => el.remove();
   el.append(x);
   host.append(el);
@@ -4966,8 +5041,8 @@ function updateTimer(){
   const txt = fmtTime(timerTotal());
   if (txt === timerShown) return;        // only touch the DOM when the displayed value changes
   timerShown = txt;
-  const el = document.getElementById('timer');
-  if (el) el.textContent = '⏱ ' + txt;
+  const el = document.getElementById('timerTxt');
+  if (el) el.textContent = txt;
 }
 
 // ---------- persistence ----------
@@ -5279,7 +5354,7 @@ function updatePvpClock(now){
   const clock = document.getElementById('pvpClock');
   if (!clock || PVP.rule !== 'timed') return;
   const left = Math.max(0, PVP.endsAt - now);
-  clock.textContent = '⏱ ' + fmtTime(left);
+  clock.innerHTML = ic('timer') + ' ' + fmtTime(left);
   clock.classList.toggle('urgent', left < 30000);
 }
 function clearPvpBar(){
@@ -5357,7 +5432,7 @@ function showPvpResult(){
   const mine = PVP.mode === 'online' ? 'me' : 'L0';
   const t = document.getElementById('pvpResultTitle');
   if (res.winner == null) t.textContent = 'A dead heat';
-  else if (res.winner === mine) t.textContent = '🏆 You win';
+  else if (res.winner === mine) t.innerHTML = ic('trophy') + ' You win';
   else t.textContent = pvpLabel(res.winner) + ' wins';
   const wrap = document.getElementById('pvpStandings');
   wrap.innerHTML = '';
@@ -6288,7 +6363,7 @@ function pollPad(pl, gp, now){
 
 addEventListener('gamepadconnected', () => {
   updatePadStatus();
-  toast('Controller connected. A stitches, B marks. Click 🎮 to remap.', true);
+  toast('Controller connected. A stitches, B marks. Remap it under Options → Controller.', true);
 });
 addEventListener('gamepaddisconnected', () => updatePadStatus());
 
@@ -7579,7 +7654,7 @@ function revealBrushBtn(){
 }
 function updateBrushBtn(){
   const b = document.getElementById('btnBrush');
-  if (b) b.textContent = touchBrush === 1 ? '💡 Light' : '⬛ Dark';
+  if (b) b.innerHTML = touchBrush === 1 ? ic('sun', 'tile') + '<span>Light</span>' : ic('moon', 'tile') + '<span>Dark</span>';
 }
 function touchGestureRef(){
   const pts = [...touchPts.values()];
@@ -7807,10 +7882,10 @@ function setMusicUI(){
   // reflect the player's INTENT (bgmWanted), not just whether audio is currently
   // flowing — so toggling off mid-buffer updates the control immediately
   const vol = parseFloat(musicVol.value) || 0;
-  btnMusic.textContent = !bgmWanted || vol === 0 ? '🔇' : vol < 0.5 ? '🔉' : '🔊';
+  btnMusic.innerHTML = ic(!bgmWanted || vol === 0 ? 'vol-off' : vol < 0.5 ? 'vol-low' : 'vol');
   btnMusic.classList.toggle('muted', !bgmWanted);
   btnMusic.setAttribute('aria-pressed', bgmWanted ? 'false' : 'true');
-  optMute.textContent = bgmWanted ? '🔊 On' : '🔇 Off';
+  optMute.innerHTML = bgmWanted ? ic('vol') + ' On' : ic('vol-off') + ' Off';
   optMute.classList.toggle('playing', bgmWanted);
 }
 // shared by the header player and the Options controls so the two never drift
@@ -8000,9 +8075,9 @@ document.getElementById('btnCoopCancel').onclick = () => document.getElementById
 // ---- online co-op wiring ----
 function setOnlineUI(){
   const mp = document.getElementById('btnMP'), wb = document.getElementById('btnWatch'), dc = document.getElementById('btnDisconnect');
-  if (mp) mp.textContent = coop ? '👥 Co-op on' : (online || net) ? '🌐 Online on' : '👥 Multiplayer';
+  if (mp) mp.innerHTML = coop ? ic('users', 'tile') + '<span>Co-op on</span>' : (online || net) ? ic('globe', 'tile') + '<span>Online on</span>' : ic('users', 'tile') + '<span>Multiplayer</span>';
   if (!online) watchPartner = false;
-  if (wb) { wb.style.display = online ? '' : 'none'; wb.textContent = watchPartner ? '⊟ Unwatch' : '⊟ Watch'; }
+  if (wb) { wb.style.display = online ? '' : 'none'; wb.innerHTML = ic('eye', 'tile') + '<span>' + (watchPartner ? 'Unwatch' : 'Watch') + '</span>'; }
   if (dc) dc.style.display = (online || net) ? '' : 'none';
 }
 function chosenTransport(){ return document.getElementById('onlineLoopback').checked ? LoopbackNet() : PeerNet(); }
@@ -8065,7 +8140,7 @@ document.getElementById('joinCode').addEventListener('keydown', e => { if (e.key
 const MENU = { view: 'home', mode: 'solo', stepVal: 2, stepMin: 2, stepMax: 4, onlineBack: 'coopMode',
                pvpRule: 'regions', pvpTarget: 5 };   // versus defaults: first to 5 regions
 // canvas count in the sub-line is computed, not hardcoded, so it never drifts as maps are added/removed
-document.getElementById('menuSolo').innerHTML = 'Single Player<small>' + MAPS.length + ' canvases · your progress is kept per canvas</small>';
+document.getElementById('menuSolo').innerHTML = ic('user') + ' Single Player<small>' + MAPS.length + ' canvases · your progress is kept per canvas</small>';
 const LAST_SOLO_KEY = 'proverbs2-lastsolo';   // most recent single-player map, for Continue
 // order the maps were added (from git history), oldest → newest — used by the
 // "newest/oldest added" sort. Kept separate from MAPS so mapIndex() (which share
@@ -8301,9 +8376,7 @@ function menuLockedCard(id){
   const step = CELL * 6;
   for (let y = 0; y < cv.height; y += step) for (let x = ((y / step) & 1) * step; x < cv.width; x += step * 2) cx.fillRect(x, y, step, step);
   const s = Math.round(Math.min(cv.width, cv.height) * 0.36);
-  cx.font = s + 'px system-ui, "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
-  cx.textAlign = 'center'; cx.textBaseline = 'middle';
-  cx.fillText('🔒', cv.width / 2, cv.height / 2);
+  drawIconOnCanvas(cx, 'lock', (cv.width - s) / 2, (cv.height - s) / 2, s, themed(0, 72, 58));
   for (const k in _menuCardCache) if (k.indexOf(id + '@') === 0) delete _menuCardCache[k];
   _menuCardCache[key] = cv;
   return cv;
@@ -8349,7 +8422,7 @@ function menuBuildGrid(){
     const art = document.createElement('div'); art.className = 'mapCardArt';
     art.appendChild(menuCardNode(m.id));
     const body = document.createElement('div'); body.className = 'mapCardBody';
-    body.innerHTML = '<div class="mapCardTitle">' + m.name + (m.locked ? ' <span class="mapCardLock" title="Private canvas: needs an access code">🔒</span>' : '') + '</div>' +
+    body.innerHTML = '<div class="mapCardTitle">' + m.name + (m.locked ? ' <span class="mapCardLock" title="Private canvas: needs an access code">' + ic('lock') + '</span>' : '') + '</div>' +
       '<div class="mapCardMeta">' + meta.regions + ' regions · ' + meta.cells.toLocaleString() + ' squares</div>' +
       // progress bar + "NN% · unlocked/total"; hidden until this map has a save
       '<div class="mapCardProg" style="display:none"><span class="mapCardBar"><span class="mapCardBarFill"></span></span>' +
@@ -8408,7 +8481,7 @@ function menuRefreshCards(){
   for (const card of document.querySelectorAll('#mapGrid .mapCard')) {
     const id = card.dataset.id, meta = MAP_META[id];
     const lk = card.querySelector('.mapCardLock');
-    if (lk) lk.textContent = mapLockedOut(id) ? '🔒' : '🔓';
+    if (lk) lk.innerHTML = ic(mapLockedOut(id) ? 'lock' : 'unlock');
     if (mapLockedOut(id) && lockSavedKeys()[id]) unlockMapQuietly(id).then(ok => { if (ok) menuRefreshCards(); });
     const mask = menuDoneMask(id);
     let done = 0;
@@ -8496,7 +8569,7 @@ function menuRefreshContinue(){
   let pct = 0, ms = 0;
   try { pct = Math.max(0, Math.min(100, parseInt(localStorage.getItem(progressKey(id)), 10) || 0)); } catch (e) {}
   try { ms = parseInt(localStorage.getItem(timerKey(id)), 10) || 0; } catch (e) {}
-  btn.innerHTML = 'Continue<small>' + mapDef(id).name + ' · ' + pct + '% · ' + fmtTime(ms) + ' played</small>';
+  btn.innerHTML = ic('play') + ' Continue<small>' + mapDef(id).name + ' · ' + pct + '% · ' + fmtTime(ms) + ' played</small>';
 }
 // resume the most recent single-player map (skips the picker)
 function menuContinue(){
@@ -8930,6 +9003,8 @@ document.getElementById('btnCloseOptions').onclick = () => {
 };
 document.getElementById('hueSlider').oninput = () => { applyTheme(+document.getElementById('hueSlider').value, true); syncOptions(); };
 document.querySelectorAll('.opt-navitem').forEach(b => b.onclick = () => showOptPane(b.dataset.pane));
+
+hydrateIcons();   // static <i data-ic> placeholders → SVG (helpers sit in the small script after #icSprite)
 
 // ---- boot: apply the saved theme, then land on the home menu (skipped under
 // ?audit=, which drives its own pipeline). The loading panel is dismissed so the
