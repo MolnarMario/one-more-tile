@@ -101,6 +101,19 @@
   #btnOverflow{background:rgba(255,255,255,.95);border:1px solid var(--accent);color:hsl(var(--hue) 88% 56%);
     font-weight:700;letter-spacing:1px}
   #btnOverflow:hover{background:#fff}
+  /* header music control: click = mute/unmute, hover (or keyboard focus) slides the
+     volume out to its right. The slider is an overlay, so the header never reflows
+     under the cursor; the transparent left padding bridges the gap so moving the
+     pointer from the button onto the slider doesn't close it. */
+  #musicCtl{position:relative;display:flex;flex:none}
+  #btnMusic{min-width:40px;line-height:1.2}
+  #btnMusic.muted{opacity:.6}
+  #musicPop{position:absolute;left:100%;top:50%;transform:translate(-6px,-50%);padding-left:6px;
+    opacity:0;pointer-events:none;transition:opacity .14s,transform .14s;z-index:21}
+  #musicPop .musicPill{padding:9px 14px;background:var(--card);border:1px solid var(--panel-border);
+    border-radius:20px;box-shadow:0 10px 26px hsl(var(--hue) 46% 30% / .22)}
+  #musicPop input{display:block;width:120px;margin:0;cursor:pointer;accent-color:var(--accent)}
+  #musicCtl:hover #musicPop,#musicCtl:focus-within #musicPop{opacity:1;pointer-events:auto;transform:translate(0,-50%)}
   /* the progress hairline — pinned to the bar's own bottom edge, replaces the old standalone bar */
   #hudProgress{position:absolute;left:0;right:0;bottom:-1px;height:3px;background:hsl(calc(var(--hue) + 2) 41% 44% / .12)}
   #progressBar{height:100%;width:0%;background:var(--grad-bar);transition:width .3s ease-out}
@@ -111,11 +124,6 @@
     padding:8px;display:flex;flex-direction:column;gap:2px;z-index:20;
     opacity:0;transform:translateY(-4px);pointer-events:none;transition:opacity .12s,transform .12s}
   #overflowMenu.show{opacity:1;transform:translateY(0);pointer-events:auto}
-  #overflowMenu .ov-vol{display:flex;align-items:center;gap:9px;padding:9px 10px 11px;
-    border-bottom:1px solid hsl(calc(var(--hue) + 2) 41% 44% / .12);margin-bottom:4px}
-  #overflowMenu .ov-vol button{background:none;border:none;padding:0;font-size:14px;cursor:pointer;color:var(--text);min-width:auto}
-  #overflowMenu .ov-vol button.playing{color:var(--accent)}
-  #overflowMenu #musicVol{flex:1;height:4px;cursor:pointer;accent-color:var(--accent)}
   #overflowMenu .ov-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:9px;
     font-size:13px;color:var(--text);background:none;border:none;cursor:pointer;font-family:inherit;text-align:left}
   #overflowMenu .ov-item:hover{background:hsl(var(--hue) 60% 92% / .7)}
@@ -598,6 +606,10 @@
 
   <div class="hud-controls">
     <button id="btnMenu" title="Home menu: switch canvas, difficulty or mode">🏠 Menu</button>
+    <div id="musicCtl">
+      <button id="btnMusic" class="icon" aria-label="Mute or unmute the music" title="Music: click to mute / unmute">🔊</button>
+      <div id="musicPop"><div class="musicPill"><input id="musicVol" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Music volume" title="Music volume"></div></div>
+    </div>
     <select id="selDiff" title="Difficulty: clues are rewoven, your stitches stay"></select>
     <button id="btnUndo" class="icon" title="Undo (Ctrl+Z)">↶</button>
     <button id="btnHint" class="primary" title="Hint (H)">💡 Hint</button>
@@ -613,10 +625,6 @@
 </div>
 
 <div id="overflowMenu">
-  <div class="ov-vol">
-    <button id="btnMusic" aria-label="Play or pause background music">▶</button>
-    <input id="musicVol" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Music volume" title="Music volume">
-  </div>
   <button class="ov-item" id="btnBrush" title="Touch brush: what a tap or drag places (tap to flip)" style="display:none"><span class="ov-ico">💡</span>Light</button>
   <button class="ov-item" id="btnClearMistakes" title="Sweep away every incorrect tile" disabled><span class="ov-ico">🧹</span>Clear errors</button>
   <button class="ov-item" id="btnSolve"><span class="ov-ico">✓</span>Solve</button>
@@ -1346,7 +1354,7 @@ const MAPS = [
   { id: "days-gone-by", name: "Days Gone By", src: null, seed: 424242, gw: 274, gh: 154, layout: "days-gone-by", locked: true },
   { id: "hammer-time", name: "HammerTime 🔨", src: IMG_SRC_11, seed: 424242, gw: 303, gh: 171, layout: "hammer-time" },
 ];
-const APP_VERSION = '0.36.0';   // shown bottom-right; keep in sync with CHANGELOG
+const APP_VERSION = '0.36.1';   // shown bottom-right; keep in sync with CHANGELOG
 // online co-op compatibility key. Peers may play together only if these match.
 // Bump ONLY when generation, the share/snapshot format, or the net protocol
 // changes — NOT for cosmetic releases — so friends on adjacent UI builds can
@@ -2067,7 +2075,9 @@ const C = {
   // extra themed fields (kept in the palette so buildPalette() can recolour them):
   picTint:'#e1d8f4',                 // picross region background tint
   cursorLabel:'rgba(70,50,120,.85)', // remote/co-op cursor name plate
-  clueSoft:'rgba(71,58,110,.72)'     // fallback clue ink (non-crisp draw path)
+  clueSoft:'rgba(71,58,110,.72)',    // fallback clue ink (non-crisp draw path)
+  hoverWash:'rgba(124,72,245,.26)',  // working-cell 3×3 wash
+  hoverRing:'#6a2ee8'                // outline of the exact hovered square
 };
 
 // ============================================================
@@ -2107,6 +2117,10 @@ function buildPalette(){
   C.picTint     = themed(0, 52, 90);
   C.cursorLabel = themed(-1, 41, 33, 0.85);
   C.clueSoft    = themed(-2, 31, 33, 0.72);
+  // the working-cell highlight: a vivid accent, NOT the gold of the region borders
+  // (a gold outline read as a stray one-cell region sitting next to a real border)
+  C.hoverWash   = themed(0, 92, 60, 0.26);
+  C.hoverRing   = themed(0, 88, 50);
   // fixed/semantic: light, clueBad, regionBorder+zone gold, zoneBad, picBorder/picClue/picClueDim
   const T = [[-1.3, 46, 82], [-1.6, 39, 78], [-0.6, 50, 85], [4.7, 33, 78], [3.8, 35, 81], [-5, 39, 77], [-0.9, 52, 87]];
   TINTS = T.map(([dh, s, l]) => themed(dh, s, l));
@@ -7085,20 +7099,13 @@ function drawViewport(player, now, px, py, pw, ph){
   {
     const hi = workingCell(player);
     if (hi >= 0) {
-      const hx = hi % GW, hy = (hi / GW) | 0;
-      ctx.fillStyle = 'rgba(240,162,36,.22)';
+      ctx.fillStyle = C.hoverWash;
       // only the region-clipped 3×3 (nbhd) — the tiles a clue on this square
       // would actually count. Cells that spill across a region border (or into
       // a plot) are irrelevant to this square, so they're left unhighlighted.
       for (const j of nbhd[hi]) {
         const nx = j % GW, ny = (j / GW) | 0;
         ctx.fillRect(v.x + nx * s, v.y + ny * s, s + 0.5, s + 0.5);
-      }
-      // outline the exact square you're on (the controller draws its own box)
-      if (player.lastInput !== 'pad') {
-        ctx.strokeStyle = 'rgba(240,162,36,.85)';
-        ctx.lineWidth = Math.max(1.5, s * 0.1);
-        ctx.strokeRect(v.x + hx * s + 0.6, v.y + hy * s + 0.6, s - 1.2, s - 1.2);
       }
     }
   }
@@ -7137,6 +7144,31 @@ function drawViewport(player, now, px, py, pw, ph){
     }
   }
   ctx.stroke();
+
+  // ---- outline of the exact square you're on (the controller draws its own box) ----
+  // Drawn AFTER the region borders and inset past them, as an accent ring with a
+  // thin white inner line, so it never fuses with a gold border into what looks
+  // like an extra one-cell region.
+  if (player.lastInput !== 'pad') {
+    const hi = workingCell(player);
+    if (hi >= 0) {
+      const hx = hi % GW, hy = (hi / GW) | 0;
+      const bw = Math.max(2, s * 0.13) / 2;           // half the region-border width
+      const lw = Math.max(2, s * 0.12);
+      const o = bw + lw / 2, x = v.x + hx * s + o, y = v.y + hy * s + o, w = s - 2 * o;
+      if (w > 1) {
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = C.hoverRing; ctx.lineWidth = lw;
+        ctx.strokeRect(x, y, w, w);
+        if (w > 4) {
+          ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = Math.max(1, lw * 0.4);
+          const io = lw / 2 + ctx.lineWidth / 2;
+          ctx.strokeRect(x + io, y + io, w - 2 * io, w - 2 * io);
+        }
+        ctx.lineJoin = 'miter';
+      }
+    }
+  }
 
   // ---- versus: claimed-region borders ----
   // Re-stroke the perimeter of each claimed region in its owner's colour. This
@@ -7785,8 +7817,10 @@ optVol.value = musicVol.value;
 function setMusicUI(){
   // reflect the player's INTENT (bgmWanted), not just whether audio is currently
   // flowing — so toggling off mid-buffer updates the control immediately
-  btnMusic.textContent = bgmWanted ? '⏸' : '▶';
-  btnMusic.classList.toggle('playing', bgmWanted);
+  const vol = parseFloat(musicVol.value) || 0;
+  btnMusic.textContent = !bgmWanted || vol === 0 ? '🔇' : vol < 0.5 ? '🔉' : '🔊';
+  btnMusic.classList.toggle('muted', !bgmWanted);
+  btnMusic.setAttribute('aria-pressed', bgmWanted ? 'false' : 'true');
   optMute.textContent = bgmWanted ? '🔊 On' : '🔇 Off';
   optMute.classList.toggle('playing', bgmWanted);
 }
@@ -7802,6 +7836,9 @@ function setMusicVol(v){
   v = Math.max(0, Math.min(1, parseFloat(v) || 0));
   bgm.volume = v; musicVol.value = v; optVol.value = v;
   try { localStorage.setItem(MUSIC_VOL_KEY, String(v)); } catch (e) {}
+  // reaching for the volume while muted means "I want to hear it": unmute
+  if (!bgmWanted && v > 0) toggleMusic();
+  else setMusicUI();
 }
 function playBgm(){
   if (!bgmReady) return;

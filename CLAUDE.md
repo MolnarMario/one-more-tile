@@ -725,8 +725,9 @@ Everything here is chrome around the generation core — none of it touches `sol
   and repaints menu cards. **Only the purple/accent family + accent2 + region tints shift**; gold
   (sudoku), teal (picross) and red (errors) are intentionally fixed. Persisted to `THEME_KEY`.
   ⚠ CSS chrome (`:root`) and the JS palette are two halves of one system — change both together.
-- **Music**: `toggleMusic()`/`setMusicVol()` are shared by the header player and the Options controls;
-  `setMusicUI()` updates both. **Default difficulty**: `setDefaultDifficulty()` (reweaves if a board is
+- **Music**: `toggleMusic()`/`setMusicVol()` are shared by the header control (`#musicCtl`, right of
+  🏠 Menu: click = mute/unmute, hover/focus slides out `#musicVol`) and the Options controls;
+  `setMusicUI()` updates both. Moving either volume slider while muted unmutes. **Default difficulty**: `setDefaultDifficulty()` (reweaves if a board is
   live, else just sets `difficulty`). **Controller**: `openPad()` opens the same `#padModal` (the 🎮
   header button moved into Options).
 
