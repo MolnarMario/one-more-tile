@@ -5098,7 +5098,12 @@ function undo(pl){
   const snap = undoStack.pop();
   state.set(snap.state);
   for (let i = 0; i < N; i++) { cellOwner[i] = state[i] ? 'me' : null; cellRev[i]++; }
-  ZONES.forEach((z, k) => { if (snap.zones[k] && z.entries) setZoneDigits(z, snap.zones[k], 'me'); });
+  ZONES.forEach((z, k) => {
+    if (!snap.zones[k] || !z.entries) return;
+    const hid = z.hid;             // digits this tier covers are not part of the step
+    setZoneDigits(z, snap.zones[k], 'me');
+    z.hid = hid;
+  });
   for (let r = 0; r < regionDone.length; r++) { regionDone[r] = snap.regionDone[r]; regionDoneAt[r] = snap.regionDoneAt[r]; }
   wrong.clear(); for (const i of snap.wrong) wrong.add(i);
   gameWon = snap.gameWon;
@@ -5372,11 +5377,16 @@ function restoreDigits(ze){
     if (!tier || !ze[k] || ze[k].length !== z.n * z.n) return;
     let was = z.puzzle;            // what was printed when these were saved
     if (tier !== difficulty) { const old = Object.assign({}, z); genSudoku(old, mulberry32(SEED + z.x * 131 + z.y * 977), DIFF[tier]); was = old.puzzle; }
-    const under = note.hid && note.hid[k] || [];
-    z.hid = Uint8Array.from(z.puzzle, (given, p) => {
-      const v = given ? (was[p] === 0 ? ze[k][p] : under[p]) | 0 : 0;
-      return v > 0 && v <= z.n ? v : 0;
-    });
+    const under = note.hid && note.hid[k] || [], legal = v => (v | 0) > 0 && (v | 0) <= z.n ? v | 0 : 0;
+    z.hid = Uint8Array.from(z.puzzle, (given, p) => given ? legal(was[p] === 0 ? ze[k][p] : under[p]) : 0);
+    // A square that was printed then and is open now goes back to what the player had
+    // in it, not to the printed answer. A plot they had solved stays solved.
+    if (ze[k].every((v, p) => v === z.solution[p])) return;
+    for (let p = 0; p < z.n * z.n; p++) {
+      if (was[p] === 0 || z.puzzle[p] !== 0) continue;
+      z.entries[p] = legal(under[p]);
+      if (z.owner) z.owner[p] = z.entries[p] ? 'me' : null;
+    }
   });
 }
 
@@ -7067,6 +7077,7 @@ function applySolveStep(){
       checkRegion(regionOf[step.i]);
     }
   }
+  if (boardOwned()) BOARD.edits++;     // so that a page closed half way keeps what is on screen
   if (solveAt >= solveQueue.length) { solveQueue.length = 0; solveAt = 0; solving = false; scheduleSave(); }
   updateHUD();
   needsDraw = true;

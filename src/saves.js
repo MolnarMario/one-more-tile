@@ -211,11 +211,16 @@ function restoreDigits(ze){
     if (!tier || !ze[k] || ze[k].length !== z.n * z.n) return;
     let was = z.puzzle;            // what was printed when these were saved
     if (tier !== difficulty) { const old = Object.assign({}, z); genSudoku(old, mulberry32(SEED + z.x * 131 + z.y * 977), DIFF[tier]); was = old.puzzle; }
-    const under = note.hid && note.hid[k] || [];
-    z.hid = Uint8Array.from(z.puzzle, (given, p) => {
-      const v = given ? (was[p] === 0 ? ze[k][p] : under[p]) | 0 : 0;
-      return v > 0 && v <= z.n ? v : 0;
-    });
+    const under = note.hid && note.hid[k] || [], legal = v => (v | 0) > 0 && (v | 0) <= z.n ? v | 0 : 0;
+    z.hid = Uint8Array.from(z.puzzle, (given, p) => given ? legal(was[p] === 0 ? ze[k][p] : under[p]) : 0);
+    // A square that was printed then and is open now goes back to what the player had
+    // in it, not to the printed answer. A plot they had solved stays solved.
+    if (ze[k].every((v, p) => v === z.solution[p])) return;
+    for (let p = 0; p < z.n * z.n; p++) {
+      if (was[p] === 0 || z.puzzle[p] !== 0) continue;
+      z.entries[p] = legal(under[p]);
+      if (z.owner) z.owner[p] = z.entries[p] ? 'me' : null;
+    }
   });
 }
 

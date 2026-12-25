@@ -240,6 +240,25 @@ journey('sudoku: digits survive tier switches', async env => {
   if (!done) { eq(await p.ev(mine), n, 'digits under givens came back'); eq(await p.ev('ZONES[0].entries.join()'), all, 'exactly'); }
 });
 
+journey('sudoku: covered digits outlive undo and reopening', async env => {
+  const p = await env.player('p').tab(), look = () => p.ev('JSON.stringify(ZONES.map(z => [...z.entries]))'), top = 'DIFF_ORDER[4]', low = 'DIFF_ORDER[0]';
+  await p.solo('castle'); await p.ev(`difficulty === ${top} ? 0 : setDifficulty(${top})`);
+  // a wrong digit and a right one on squares the easy tier prints, in one plot; another plot solved outright on the easy tier
+  await p.ev(`(() => { const z = ZONES[0], e = Object.assign({}, z); genSudoku(e, mulberry32(SEED + z.x * 131 + z.y * 977), DIFF[${low}]); const q = [...z.puzzle.keys()].filter(p => !z.puzzle[p] && e.puzzle[p]); setZoneDigit(z, q[0], z.solution[q[0]] % z.n + 1, players[0]); setZoneDigit(z, q[1], z.solution[q[1]], players[0]); T.q = q; })()`);
+  const hard = await look();
+  await p.ev(`setDifficulty(${low})`); await p.ev('T.stitch(1, 70); undo(players[0]), 0'); await p.ev(`setDifficulty(${top})`); eq(await look(), hard, 'after an undo on the easier tier');
+  await p.ev(`setDifficulty(${low})`); await p.ev('(() => { const z = ZONES[1]; for (let q = 0; q < z.n * z.n; q++) if (!z.puzzle[q]) setZoneDigit(z, q, z.solution[q], players[0]); })()');
+  eq(await p.ev('regionDone[ZONES[1].region]'), true, 'the second plot is solved'); ok((await p.settle()).ok, 'saved');
+  await p.reload(); await p.ev(`setDefaultDifficulty(${top}), 0`); await p.solo('castle'); eq(await p.ev(`difficulty === ${top}`), true, 'reopened on the harder tier');
+  eq(JSON.parse(await look())[0], JSON.parse(hard)[0], 'their own digits, right and wrong, and none of the printed ones'); eq(await p.ev('regionDone[ZONES[1].region]'), true, 'a solved plot stays solved');
+  await p.ev('T.stitch(1, 90), 0'); await p.settle(); await p.reload(); await p.solo('castle'); eq([JSON.parse(await look())[0], await p.ev('regionDone[ZONES[1].region]')], [JSON.parse(hard)[0], true], 'and once more after a save');
+});
+journey('save: leaving while auto-solve runs', async env => {
+  const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('T.stitch(3), 0'); ok((await p.settle()).ok, 'saved');
+  await p.ev('T.loop = applySolveStep; applySolveStep = () => { if ((T.steps = (T.steps || 0) + 1) <= 5) T.loop(); }; startSolve(regionDone.map((_, r) => r)), 0'); await p.until('T.steps > 5', 8000, 'a few steps');
+  const seen = (await p.dump()).state; eq(await p.ev('solving'), true, 'still at it'); await p.reload(); await wait(1500); await p.solo('castle'); eq((await p.dump()).state, seen, 'what was on screen is there');
+});
+
 // ---------- 4, 8: versus ----------
 journey('versus: local match leaves the save alone', async env => {
   const p = await settled(env, 'player'); await p.ev('T.stitch(3), 0'); const live = await p.dump();
