@@ -505,7 +505,7 @@ function wipeBoard(){
   quoteQueue.length = 0; document.getElementById('charModal').classList.remove('show');
   timerBase = 0; timerStart = -1; timerShown = '';
   clearUndo();
-  needsDraw = true;
+  boardGen++; needsDraw = true;
 }
 // Start this canvas over. The progress being cleared is copied to Earlier versions
 // first; without that copy nothing is cleared.

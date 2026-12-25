@@ -373,6 +373,10 @@ journey('drawing: cached panes equal a full repaint', async env => {
   const scenes = { 'at rest': '0', 'hovering': "players[0].lastInput = 'mouse'; players[0].hoverCell = 2000", 'an edit': 'T.put(T.free(1, 300)[0], 1)', 'a digit': 'T.digit(); players[0].selZ = 0; players[0].selP = 0',
     'zoomed in': "zoomCenter(3); players[0].viewAnim = null", 'over a patch': 'players[0].hoverCell = PICROSS[0].cells[0]', 'fractional pan': 'players[0].view.x += 0.37; players[0].view.y += 0.61', 'theme': 'applyTheme(140, false)' };
   for (const [k, s] of Object.entries(scenes)) { const r = await diff(s); ok(r.used, k + ': the cache is used'); ok(r.share < 0.0005, k + ': ' + JSON.stringify(r)); }
+  // the big changes, each drawn once before so the layers exist
+  for (const [k, s] of Object.entries({ 'undo': 'undo()', 'a tier switch': "await setDifficulty('hard')", 'clearing errors': 'T.put(T.free(1, 900)[0], 3 - T.right(T.free(1, 900)[0])); draw(now); draw(now); clearErrors()', 'a saved board put back': 'await flushSave(); T.stitch(9); draw(now); draw(now); replaySave()', 'a reset': 'await resetGame()', 'an earlier version': "await restoreKept(listKept('castle')[0].key)", 'a reweave': 'await reweaveCanvas(31)' })) {
+    const r = await diff('fitView(); players[0].viewAnim = null; draw(now); draw(now); ' + s + '; players[0].viewAnim = null; regionDoneAt.fill(0)'); ok(r.used, k + ': the cache is used'); ok(r.share < 0.0005, k + ': ' + JSON.stringify(r));
+  }
   // an edit repaints a patch of the cached layers, not the lot
   const patch = await diff("draw(now); draw(now); T.put(T.free(1, 500)[0], 2); T.put(T.free(1, 520)[0], 1)"); ok(patch.share < 0.0005, 'patched: ' + JSON.stringify(patch));
 });
