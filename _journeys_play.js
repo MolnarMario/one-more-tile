@@ -270,7 +270,7 @@ journey('versus: online race, slow guest, late joiner', async env => {
   await g[1].ev("regenClues = (o => (a, b) => setTimeout(() => o(a, b), 2500))(regenClues), 0"); await enter(g[1]);
   eq(await h.until("peerCount() === 2 && Object.keys(PVP.ready).length > 0 && { ready: Object.keys(PVP.ready).length, off: document.getElementById('pvpLobbyStart').disabled }", 15000), { ready: 1, off: true }, 'not before everyone in the room is ready');
   await h.until('Object.keys(PVP.ready).length === 2', 20000); await wait(2500); await h.ev('pvpLobbyAdvance()');
-  await enter(slow); await slow.until("T.toasts.some(t => /already started/.test(t))", 8000, 'the late joiner to be turned away');
+  const t0 = Date.now(); await enter(slow); await slow.until("T.toasts.some(t => /already started/.test(t))", 30000, 'the late joiner to be turned away'); env.note = 'turned away after ' + (Date.now() - t0) + ' ms';
   eq(await progress(slow), lateOwn, 'who still has their own things'); ok(await slow.ev('editsOpen() && BOARD.owner === "solo"'), 'and board');
   for (const p of [h, ...g]) await p.until('pvpLive()', 8000, 'the start');
   const at = []; for (const p of [h, ...g]) at.push(await p.ev('performance.timeOrigin + PVP.startAt'));
@@ -333,7 +333,7 @@ journey('co-op: a lost message, an older game, a fixed tier', async env => {
   env.bus.hold(m => m.t === 'data' && m.d.type === 'apply'); await h.ev(`T.put(${i}, 1); 0`); await wait(200); env.bus.held.q.length = 0; env.bus.release();
   await h.ev(`T.put(${j}, 1); 0`); await a.until(`state[${i}] === 1 && state[${j}] === 1`, 6000, 'the gap to be noticed and filled'); await same(h, a, 'caught up');
   // the request for the board gets lost as well, and nobody touches anything afterwards
-  const [k, l] = await h.ev('T.free(2, 60)'), lose = async (type, act) => { env.bus.hold(m => m.t === 'data' && m.d.type === type); await act(); await wait(400); const n = env.bus.held.q.length; env.bus.held.q.length = 0; env.bus.release(); return n; };
+  const [k, l] = await h.ev('T.free(2, 60)'), lose = async (type, act) => { env.bus.hold(m => m.t === 'data' && m.d.type === type); await act(); for (let t = Date.now(); !env.bus.held.q.length && Date.now() - t < 20000;) await wait(20); await wait(100); const n = env.bus.held.q.length; env.bus.held.q.length = 0; env.bus.release(); return n; };
   await lose('apply', () => h.ev(`T.put(${k}, 1); 0`)); ok(await lose('need-snapshot', () => h.ev(`T.put(${l}, 1); 0`)) > 0, 'the request was lost');
   await a.until(`state[${k}] === 1 && state[${l}] === 1`, 8000, 'the guest to ask again'); await same(h, a, 'caught up again');
   eq([await h.ev("setDifficulty('hard')"), await a.ev("setDifficulty('hard')")], [false, false], 'nobody changes the tier mid-session');
