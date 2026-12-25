@@ -498,7 +498,15 @@ document.getElementById('btnSaveTheirs').onclick = () => resolveConflict(false);
 document.getElementById('btnSaveFile').onclick = () => downloadCode();
 document.getElementById('btnSaveLeave').onclick = () => {
   const next = saveRetry; saveRetry = null;
-  if (BOARD) { BOARD.saved = BOARD.edits; BOARD.time = timerTotal(); }   // the player has said to let these go
+  const b = BOARD;
+  if (boardOwned()) {
+    // The player has said to let these go, so the journal must not bring them back on
+    // the next visit. If there is room, they can still be found under Earlier versions.
+    dropJournal(b);
+    const rec = captureBoard();
+    if (boardDirty(b) && recHasMarks(rec)) keepCopy(b.map, b.seed, rec, 'Edits you left unsaved');
+    b.saved = b.edits; b.time = timerTotal();
+  }
   closeSaveTrouble(); clearSaveTrouble(BOARD);
   if (next) next();
 };

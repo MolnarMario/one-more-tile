@@ -4522,7 +4522,7 @@ function commitEdits(cells, digits, by, log){
   const out = { cells: [], digits: [] }, regions = new Set(), zones = new Set();
   const note = (map, k, prev, prevOwner, before, rev) => {
     const had = map.get(k);
-    if (had && had.rev === before) had.rev = rev; else map.set(k, { prev, prevOwner, rev });
+    if (had && had.rev === before) had.rev = rev; else map.set(k, { prev, prevOwner, before, rev });
   };
   for (const [i, s, owner] of cells) {
     if (state[i] === s) continue;
@@ -5022,7 +5022,7 @@ function clearErrors(seatId){
 //    painted strokes all roll back cleanly.
 //  • CO-OP and VERSUS — per-player: each player has a stack of strokes holding, for
 //    every square they changed, what was there, who had placed it, and the square's
-//    revision (cellRev) after the change. Undo takes back only squares whose
+//    revision (cellRev) before and after the change. Undo takes back only squares whose
 //    revision is still the one recorded, so nothing anybody has touched since is
 //    disturbed, and it gives them back to whoever had placed them. Finished regions
 //    stay finished. Online, the host keeps every guest's stack (see hostEdit), so
@@ -5074,7 +5074,12 @@ function undoStroke(stack, by){
     const zi = (k / 100) | 0, p = k % 100, z = ZONES[zi];
     if (digitOpen(z, p) && z.rev && z.rev[p] === e.rev) digits.push([zi, p, e.prev, e.prevOwner]);
   }
-  return commitEdits(cells, digits, by, null) || { cells, digits };
+  const done = commitEdits(cells, digits, by, null) || { cells, digits };
+  // The square is what it was before this stroke, so it gets that revision back: an
+  // earlier stroke, by anyone, recognises it again and can be taken back in its turn.
+  for (const [i] of cells) cellRev[i] = s.board.get(i).before;
+  for (const [zi, p] of digits) ZONES[zi].rev[p] = s.digits.get(zi * 100 + p).before;
+  return done;
 }
 function undo(pl){
   if (solving || !editsOpen() || (PVP.active && !pvpLive())) return;
@@ -5654,7 +5659,15 @@ document.getElementById('btnSaveTheirs').onclick = () => resolveConflict(false);
 document.getElementById('btnSaveFile').onclick = () => downloadCode();
 document.getElementById('btnSaveLeave').onclick = () => {
   const next = saveRetry; saveRetry = null;
-  if (BOARD) { BOARD.saved = BOARD.edits; BOARD.time = timerTotal(); }   // the player has said to let these go
+  const b = BOARD;
+  if (boardOwned()) {
+    // The player has said to let these go, so the journal must not bring them back on
+    // the next visit. If there is room, they can still be found under Earlier versions.
+    dropJournal(b);
+    const rec = captureBoard();
+    if (boardDirty(b) && recHasMarks(rec)) keepCopy(b.map, b.seed, rec, 'Edits you left unsaved');
+    b.saved = b.edits; b.time = timerTotal();
+  }
   closeSaveTrouble(); clearSaveTrouble(BOARD);
   if (next) next();
 };
@@ -8896,6 +8909,11 @@ function focusables(el){ return [...el.querySelectorAll('button, input, select, 
 function syncDialogs(){
   const top = topDialog(), now = dialogStack.length ? dialogStack[dialogStack.length - 1].el : null;
   if (top === now) return;
+  if (top) {                  // a stroke or pan still under way must not go on beneath it
+    for (const pl of players) pl.drag = null;
+    dropTouch();
+    cvs.classList.remove('panning');
+  }
   for (const el of document.body.children) if (LIVE_IDS.indexOf(el.id) < 0) el.inert = !!top && el !== top;
   const depth = dialogStack.findIndex(d => d.el === top);
   if (top && depth < 0) {

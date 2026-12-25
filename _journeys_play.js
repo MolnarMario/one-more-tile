@@ -117,6 +117,15 @@ journey('save: a refused write', async env => {
   await p.until("currentMap === 'castle' && editsOpen()", 15000, 'the switch to go on once it is saved');
   eq((await p.ev("T.slot('zenitsu', 12345)")).state, live, 'saved after the retry');
 });
+journey('save: edits the player let go stay gone', async env => {
+  const p = await settled(env, 'player'), was = marks(await p.ev("T.slot('zenitsu', 12345)"));
+  await p.ev("T.stitch(6, 50); T.real = putSlot; putSlot = () => ({ ok: false, why: 'write' }), 0"); const lost = (await p.dump()).state;
+  await p.ev("openBoard({ map: 'castle' }), 0"); await p.until("document.getElementById('saveModal').classList.contains('show')", 8000, 'the question');
+  await p.ev("putSlot = T.real; document.getElementById('btnSaveLeave').click(), 0"); await p.until("editsOpen() && currentMap === 'castle'", 20000);
+  eq(await p.ev('lsKeys(JOURNAL_PREFIX)'), [], 'nothing waits to be folded in');
+  await p.reload(); await wait(1500); eq(marks(await p.ev("T.slot('zenitsu', 12345)")), was, 'the save is the one from before');
+  ok(await p.ev("listKept('zenitsu').some(k => unpackRec(k.rec).state === " + JSON.stringify(lost) + ')'), 'and what was let go can still be found');
+});
 journey('save: a write that stops half way', async env => {
   const p = await settled(env, 'player'), before = await progress(p);
   await p.ev("window.__set = Storage.prototype.setItem; window.n = 0; Storage.prototype.setItem = function (k, v) { if (/-v3-pic$/.test(k) && n++ < 1) throw new DOMException('full', 'QuotaExceededError'); return __set.call(this, k, v); }; T.stitch(6), 0");
@@ -369,6 +378,23 @@ journey('undo: gives tiles back to whoever had them', async env => {
 });
 
 // ---------- 5, 16: opening and timing ----------
+journey('undo: step by step on one square', async env => {
+  const h = await env.player('host').tab(), a = await env.player('a').tab(); await h.solo('castle'); await host(h, 1); await join(a);
+  const [i, j, l] = await h.ev('T.free(3, 80)'), both = async (c, v, what) => { for (const p of [h, a]) await p.until(`!coPend.size && state[${c}] === ${v}`, 6000, what + ' (' + p.player.name + ')'); };
+  for (const [p, c] of [[h, i], [a, j]]) {
+    await p.ev(`T.put(${c}, 1); 0`); await both(c, 1, 'first'); await p.ev(`T.put(${c}, 2); 0`); await both(c, 2, 'second');
+    await p.ev('undo(players[0]), 0'); await both(c, 1, 'one step back'); await p.ev('undo(players[0]), 0'); await both(c, 0, 'two steps back');
+  }
+  // there and back within one stroke, on top of an earlier one
+  await h.ev(`coopActor = players[0]; pushUndo(); setCell(${l}, 1); pushUndo(); setCell(${l}, 2); setCell(${l}, 1); undo(players[0]); undo(players[0]); 0`); await both(l, 0, 'through a stroke that changed nothing');
+  // a teammate’s change on top still blocks it; once they take it back, it no longer does
+  await h.ev(`T.put(${l}, 1); 0`); await both(l, 1, 'the host'); await a.ev(`T.put(${l}, 2); 0`); await both(l, 2, 'the teammate');
+  await h.ev(`T.put(${i}, 1); 0`); await both(i, 1, 'elsewhere'); await a.ev('undo(players[0]), 0'); await both(l, 1, 'the teammate takes it back');
+  await h.ev('undo(players[0]), undo(players[0]), 0'); await both(l, 0, 'the host too'); await same(h, a, 'both boards');
+  await h.ev(`T.put(${l}, 1); 0`); await both(l, 1, 'again'); await a.ev(`T.put(${l}, 2); 0`); await both(l, 2, 'and again'); await h.ev('undo(players[0]), 0'); await wait(500); await both(l, 2, 'a teammate’s newer mark is left alone');
+  // digits
+  const d = await h.ev("(() => { pushUndo(); const z = ZONES[0], q = [...z.puzzle].findIndex(v => !v); setZoneDigit(z, q, 1); setZoneDigit(z, q, 2); const s = [z.entries[q]]; undo(players[0]); s.push(z.entries[q]); undo(players[0]); s.push(z.entries[q]); return s; })()"); eq(d, [2, 1, 0], 'digits');
+});
 journey('quick open: Continue, reduced motion, the option', async env => {
   const p = await settled(env, 'player');
   const time = async setup => { await p.reload(); await p.ev(setup + ', 0'); return p.ev("(async () => { const t = performance.now(); await openBoard({ map: 'castle', quick: window.__q }); return Math.round(performance.now() - t); })()"); };
@@ -421,6 +447,14 @@ journey('input: nothing reaches a covered board', async env => {
   await p.ev("document.getElementById('btnHelpLegend').focus(), document.getElementById('btnHelpLegend').click(), T.sleep(50)");
   eq(await p.ev("[document.getElementById('helpModal').contains(document.activeElement), cvs.inert]"), [true, true], 'a dialog takes the focus'); await p.ev("T.key('Escape'), T.sleep(50)");
   eq(await p.ev('[document.activeElement.id, cvs.inert]'), ['btnHelpLegend', false], 'and gives it back');
+});
+journey('input: a dialog ends the stroke under way', async env => {
+  const p = await env.player('p').tab(); await p.solo('castle');
+  const at = await p.ev("(() => { const pl = players[0]; pl.view.s = 20; pl.view.x = -20 * 10; pl.view.y = -20 * 10; const r = localPaneRect(pl), out = []; for (let y = 20; y < 34 && out.length < 4; y++) { out.length = 0; for (let x = 14; x < 40 && out.length < 4; x++) { const i = y * GW + x; if (cellOpen(i)) out.push([i, r.x + pl.view.x + x * 20 + 10, r.y + pl.view.y + y * 20 + 10]); else out.length = 0; } } return out; })()");
+  const mouse = (type, k) => p.send('Input.dispatchMouseEvent', { type, x: at[k][1], y: at[k][2], button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }), marked = () => p.ev('[' + at.map(a => a[0]) + '].map(i => state[i] ? 1 : 0)');
+  await mouse('mousePressed', 0); await mouse('mouseMoved', 1); eq(await marked(), [1, 1, 0, 0], 'the drag stitches');
+  await p.ev("document.getElementById('mistakeModal').classList.add('show'), 0"); await mouse('mouseMoved', 2); eq(await marked(), [1, 1, 0, 0], 'nothing under the dialog');
+  await p.ev("document.getElementById('mistakeModal').classList.remove('show'), 0"); await mouse('mouseMoved', 3); eq(await marked(), [1, 1, 0, 0], 'and it does not pick up again by itself'); await mouse('mouseReleased', 3);
 });
 journey('input: playing with the keyboard alone', async env => {
   const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('cvs.focus(), 0'); const say = () => p.ev("document.getElementById('boardLive').textContent");
