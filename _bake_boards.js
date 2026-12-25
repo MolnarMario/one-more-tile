@@ -22,8 +22,13 @@
  *     Every inline record is stale at that point, and BAKED_COMPAT is ONE stamp
  *     for all of them, so re-stamping it after folding only some maps would
  *     pass the others' stale bytes off as current. A full fold therefore needs
- *     a payload for EVERY map in MAPS and refuses otherwise. `--full` forces
+ *     a payload for EVERY public map in MAPS and refuses otherwise. `--full` forces
  *     this mode (same requirement).
+ *
+ * Private maps (`locked: true`, CLAUDE.md §7e) never pass through here: their boards
+ * ship only inside locked/<id>.js, so a payload for one is refused, and so is a tree
+ * that already holds a plain-text record of one. After a full re-bake each private
+ * map is re-sealed and verified on its own (`_lock_map.js … --check`).
  *
  * Every payload is validated before anything is written (dims, seed, tier set,
  * bit lengths, the partition, the clue rule against sol, and the bake-time
@@ -35,19 +40,20 @@
  *                     time by BAKED.load, one map at a time)
  *   index.html      — BAKED_LAYOUT / BAKED_SOL records (+ BAKED_COMPAT in FULL)
  *
- * Usage: node _bake_boards.js [srcDir] [--maps a,b] [--full]
+ * Usage: node _bake_boards.js [srcDir] [--maps a,b] [--full] [--root dir]
  *        srcDir default: ../  ;  --maps folds only those (each must be present)
+ *        --root works on another copy of the game (used by _check_tools.js)
  * ==========================================================================*/
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const lib = require('./_map_lib.js');
 
-const ROOT = __dirname;
 const args = process.argv.slice(2);
 const flag = k => args.includes('--' + k);
 const opt = k => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : undefined; };
-const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1] === '--maps'));
+const ROOT = path.resolve(opt('root') || __dirname);
+const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && /^--(maps|root)$/.test(args[i - 1])));
 const SRC = path.resolve(ROOT, positional[0] || '..');
 const INDEX = path.join(ROOT, 'index.html');
 const BOARDS = path.join(ROOT, 'boards');
@@ -67,10 +73,10 @@ const MAXN = lib.maxN(html0);
 if (GEN_COMPAT == null || BAKED_COMPAT == null) die('could not find GEN_COMPAT / BAKED_COMPAT in index.html');
 if (!DIFF_ORDER || !DIFF_ORDER.length) die('could not find DIFF_ORDER in index.html');
 const { rows } = lib.mapsRows(lines);
-const MAP_IDS = rows.map(r => r.id);
+const MAP_IDS = rows.filter(r => !r.locked).map(r => r.id), PRIVATE = rows.filter(r => r.locked).map(r => r.id);
 // ids become file names below (<id>.bake.json, boards/<id>.js): refuse anything
 // that could step outside those folders
-for (const id of MAP_IDS) if (!lib.ID_RE.test(id)) die('MAPS id ' + JSON.stringify(id) + ' is not a valid map id (' + lib.ID_RE + ')');
+for (const id of MAP_IDS.concat(PRIVATE)) if (!lib.ID_RE.test(id)) die('MAPS id ' + JSON.stringify(id) + ' is not a valid map id (' + lib.ID_RE + ')');
 const handBlock = lib.findBlock(lines, 'HAND_LAYOUTS');
 
 // ---- the inline tables, read record by record ------------------------------
@@ -95,9 +101,17 @@ function readTable(name){
 }
 const T = { BAKED_LAYOUT: readTable('BAKED_LAYOUT'), BAKED_SOL: readTable('BAKED_SOL') };
 
+// ---- private maps stay out ---------------------------------------------------
+for (const id of PRIVATE){
+  for (const name in T) if (T[name].entries.some(x => x.id === id)) die(id + ' is private, but index.html carries a plain-text ' + name + ' record of it. Remove that first.');
+  if (fs.existsSync(path.join(BOARDS, id + '.js'))) die(id + ' is private, but boards/' + id + '.js exists in plain text. Remove that first.');
+  if (fs.existsSync(path.join(SRC, id + '.bake.json'))) die(id + ' is private: its payload must not be folded into the public tables.\n  Take ' + path.join(SRC, id + '.bake.json') + ' out of the folder; the map is sealed with _lock_map.js (CLAUDE.md §7e).');
+}
+
 // ---- mode -------------------------------------------------------------------
 const FULL = flag('full') || BAKED_COMPAT !== GEN_COMPAT;
 const wanted = opt('maps') ? opt('maps').split(',').map(s => s.trim()).filter(Boolean) : null;
+if (wanted) for (const id of wanted) if (PRIVATE.includes(id)) die('--maps names "' + id + '", which is private: seal it with _lock_map.js instead');
 if (wanted) for (const id of wanted) if (!MAP_IDS.includes(id)) die('--maps names "' + id + '", which is not in MAPS');
 
 // ---- collect + validate payloads --------------------------------------------
@@ -117,7 +131,7 @@ if (FULL){
   const missing = MAP_IDS.filter(id => !found.some(r => r.id === id));
   if (missing.length){
     die((flag('full') ? '--full' : 'GEN_COMPAT is ' + GEN_COMPAT + ' but the inline tables were baked at ' + BAKED_COMPAT) +
-        ' — that is a FULL re-bake, and every map needs a fresh payload.\n  missing: ' + missing.join(', ') +
+        ' — that is a FULL re-bake, and every public map needs a fresh payload.\n  missing: ' + missing.join(', ') +
         '\n  (folding only some would re-stamp the others\' stale records as current)');
   }
 }
@@ -237,7 +251,7 @@ for (const [file, text] of writes){
 
 // ---- report ------------------------------------------------------------------
 console.log('');
-console.log((FULL ? 'FULL fold' : 'upsert') + ': ' + found.length + '/' + MAP_IDS.length + ' maps at GEN_COMPAT ' + GEN_COMPAT +
+console.log((FULL ? 'FULL fold' : 'upsert') + ': ' + found.length + '/' + MAP_IDS.length + ' public maps at GEN_COMPAT ' + GEN_COMPAT +
             (FULL ? '  (BAKED_COMPAT ' + BAKED_COMPAT + ' -> ' + GEN_COMPAT + ')' : ''));
 for (const name of ['BAKED_LAYOUT', 'BAKED_SOL']){
   const r = report[name] || { added: [], replaced: [], unchanged: [], removed: [] };
@@ -247,6 +261,7 @@ for (const name of ['BAKED_LAYOUT', 'BAKED_SOL']){
 }
 console.log('  boards/       ' + (clueBytes / 1024).toFixed(0) + ' KB across ' + found.length + ' file(s)');
 for (const rec of found) console.log('  audit ' + rec.id + ': ' + DIFF_ORDER.join(', ') + ' — locked 0, unsolved 0, picross 0');
+if (FULL && PRIVATE.length) console.log('\n  PRIVATE maps were not touched: ' + PRIVATE.join(', ') + '\n  what is sealed was baked at an older GEN_COMPAT; until each is re-sealed (CLAUDE.md §7e) it generates its board on every device');
 console.log('');
 console.log(FULL ? 'next: node _headless.js verifybake all   then   node _headless.js audit all'
                  : 'next: node _check_map_release.js <map> --payload ' + path.relative(ROOT, SRC) + '   (new map)  ·  or  node _headless.js verifybake <map>');

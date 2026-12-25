@@ -2062,7 +2062,11 @@ let coop = false;
 let view = players[0].view;   // alias: solo mutation sites write view.x/y/s in place
 
 function mousePlayer(){ for (const p of players) if (p.device === 'mouse') return p; return players[0]; }
-function resetSelections(){ for (const p of players) { p.selZ = -1; p.selP = -1; } }
+// forget every square anyone was pointing at: on another canvas it is a different one, or none
+function resetSelections(){
+  for (const p of players) { p.selZ = -1; p.selP = -1; p.cursor = -1; p.hoverCell = -1; }
+  hintCell = -1; lastCell = -1; lastTouchedRegion = -1;
+}
 
 // ---- pane layout: tile the window for 1–4 viewports, at any window size ----
 // 1 = full · 2 = side-by-side · 3 = three columns · 4 = 2×2 grid. Each player's

@@ -12,9 +12,15 @@ must not break. Player-facing docs live in [README.md](README.md); the shipped-c
 
 ## 1. The shape of the project
 
-- **`index.html`** — the entire game: HTML + CSS + one big inline `<script>` (~5,050 lines). No
+- **`index.html`** — the entire game: HTML + CSS + one big inline `<script>`. No
   modules, no bundler, no dependencies. Open it in a browser and it runs. Boot lands on the **home
   menu** (§10), not a board.
+- **`src/*.js`** — the four parts of that script that decide what happens to a player's progress, kept as
+  files of their own so they can be read and reviewed: `saves.js` (storage), `boards.js` (replacing a
+  board, sharing), `session.js` (online co-op), `versus.js` (matches). `node _build_game.js` copies
+  each between its `/* SRC:<name> BEGIN/END */` markers in `index.html`; `--check` says whether they
+  match. ⚠ Edit `src/`, not the copy: the next build overwrites it. Everything else is edited in
+  `index.html` directly. The page never loads `src/`.
 - **`boards/<map>.js`** — baked clue sets, loaded on demand (§7a). A missing `boards/` folder costs
   generation time, never correctness — `index.html` alone still plays.
 - **`locked/<map>.js`** — a **private canvas** sealed as one AES-GCM ciphertext (§7e), loaded on
@@ -36,9 +42,16 @@ must not break. Player-facing docs live in [README.md](README.md); the shipped-c
   - `_check_map_release.js` — the map-only release gate: byte-isolation vs the live release (§8.11).
   - `_lock_map.js` — seals a plain-text-released map into `locked/<id>.js` (§7e).
   - `_headless.js` — runs `?audit=`/`?bake=`/`?verifybake=` in headless Chrome, one Chrome per map
-    in parallel, plus a sequential boot `smoke` of every map; `_dev_server.js` serves the page + the
-    bake sink for it.
-    `_map_lib.js` is their shared parser/validator.
+    in parallel, plus `smoke`: opens every map from the menu on every tier, each in its own browser
+    context, and checks that the clues came from the shipped file (`clueSource`) and solve the board.
+    Skipped maps are counted apart from passes. `_browser.js` launches the throwaway Chrome,
+    `_dev_server.js` serves the page + the bake sink, `_map_lib.js` is the shared parser/validator.
+  - `_journeys.js` (+ `_journeys_play.js`, the journeys) — plays through the ways progress could be
+    lost, and the co-op, versus, undo, input and drawing rules. **Run it after touching any of those**
+    (`node _journeys.js`, or with words from the names; `--from <last release>` adds the upgrade
+    journey, which opens saves made by playing that release). Online play runs the real `PeerNet` over a stand-in for peerjs.
+  - `_check_tools.js` — builds the inspector and editor and compares them with the game; folds and
+    seals a synthetic release and tries to get a private map into the public tables.
   - `verify-puzzle.js`, `inspect-region.js` — **legacy** Castle-only Node harnesses, superseded by
     the in-browser audit (below). Their headers say so.
 - **Docs** — `README.md` (players), `CLAUDE.md` (this), `CHANGELOG.md` (per-version history).
@@ -65,37 +78,34 @@ must not break. Player-facing docs live in [README.md](README.md); the shipped-c
 
 ---
 
-## 2. Lifecycle: boot → menu → generate → play
+## 2. Lifecycle: boot → menu → openBoard → play
 
-**Boot lands on the home menu, not a board.** At the end of the script (`if (!AUDIT_MODE)`) the loader
-is dismissed and `showMenu()` shows `#menuScreen`; nothing generates until the player picks a canvas
-(see §10). `AUDIT_MODE` (`?audit=`) still skips everything and lets `auditGivens()` drive the pipeline
-directly.
+**Boot lands on the home menu, not a board.** At the end of the script (`if (!AUDIT_MODE)`) the render
+loop starts, journals left by closed pages are folded in (`recoverPending()`, §7) and `showMenu()`
+shows `#menuScreen`; nothing generates until the player picks a canvas (§10). `AUDIT_MODE`
+(`?audit=`) skips all of that and lets `auditGivens()` drive the pipeline directly.
 
-Picking a map calls `menuLaunch(id)` → **first launch** sets `img.onload = startGeneration; img.src =
-…` (the classic boot, just deferred); a **later switch** calls `loadMap(id)`. The pipeline (same for
-first load, `rebuildForMap` on map switch, and — minus the `sol` stages — `setDifficulty`):
+**`openBoard({map, seed?, diff?, data?, owner?, quick?})` (`src/boards.js`) is the only way a board is
+replaced**: menu, map switch, reweave, share code, co-op snapshot, match, and the way back from them.
 
 ```
+flushSave()           the player's pending edits are stored first; if that fails, nothing changes and they are asked
+recoverPending(key)   a journal left for the target canvas
+mapImage(), BAKED     loaded while the old board is still up; a failure leaves it up
+── BOARD = null: from here on nothing can be written anywhere ──
 sampleImage(img)      image → sol[] (light/dark) + cellCol[] (art) + edge[]
 buildLayout()         plots, regions (hand layout / BAKED_LAYOUT / watershed), nbhd[]
-clueCacheProbe(hit)   loads boards/<map>.js, then: is this map+tier's clue set banked? (§7/§7a)
-prepareSolution()     restore sol[] from the bake, ELSE the cache, ELSE weaveTexture() → repairTexture()
-beginGen(kind, done, hit)  starts the loading animation (see §5); `hit` = short "restoring" beat
-regenClues(genClueReady)   bake/cache hit → return at once; else spawn the clue Worker + bank it
-   … the animation plays while the worker thins clues off-thread …
-genComplete() → done()     handoff: finishSetup (load) / callbacks (map, diff)
+boardCacheProbe()     is this map+tier's clue set shipped or banked? (§7/§7a)
+beginGen('load', …)   starts the loading animation (§5)
+prepareSolution()     sol[] from the bake, else the cache, else weaveInWorker() (weaveTexture → repairTexture)
+regenClues()          clues from the bake, else the cache, else the clue Worker
+placeBoard()          marks in, regions re-checked, BOARD set: gameplay is live
 ```
 
-The precomputed-board seams are `buildLayout`, `prepareSolution` and `regenClues`, each trying
-**bake → IndexedDB cache → generate**; **`auditGivens()` / `verifyBake()` call `weaveTexture()` /
+A newer `openBoard` overtakes an older one: each stage checks its `loadToken` and drops out. A build
+that throws brings back `HOME`, the last canvas of the player's own. `editsOpen()` is the one test for
+"may the board change now". **`auditGivens()` / `verifyBake()` call `weaveTexture()` /
 `genRegionClues()` directly and are unaffected** (both run with `BAKED_OFF`).
-
-`finishSetup()` (~1889): `generated = true`, `loadSave()`, `applyGivens()`, re-check regions, start
-the render `loop()`, then `runPendingAfterGen()`. After this, gameplay is live and `loop()` runs
-continuously. **`pendingAfterGen`** is a one-shot the menu stashes so a co-op session starts *after*
-the board is ready; every completion path (`finishSetup`, `loadMap`'s rebuild callback, and
-`setDifficulty`'s reweave) drains it.
 
 **Determinism**: everything keys off `SEED = mapDef().seed`. Same map + seed ⇒ identical board.
 
@@ -129,8 +139,11 @@ the board is ready; every completion path (`finishSetup`, `loadMap`'s rebuild ca
 | `BAKED_COMPAT`, `BAKED_OFF` | number/bool | the `GEN_COMPAT` the inline tables were baked at / master switch (audit, bake, verify, `?nocache=1`) |
 | `GEN`, `GTL_BASE` | object/const | loading-animation state machine + base timeline (see §5) |
 | `players[]`, `dpr`, `needsDraw`, `C`, `TINTS` | — | cameras, DPR, dirty flag, palette (mutated by `buildPalette`), region tints (derived from `themeHue`) |
-| `customSeeds`, `SEED_KEY` | object/const | `{mapId: seed}` for canvases rewoven off-canon (§7b); absent = the canonical seed |
-| `themeHue`, `MENU`, `pendingAfterGen` | number/obj/fn | current interface hue (see §10) / menu state machine / one-shot post-generation action |
+| `BOARD` | object/null | which canvas the marks in `state[]` belong to and **who owns it** (`solo`/`guest`/`match`/`none`), its save key, what storage held when it was read, edit counters (§7). Null while a board is being replaced |
+| `HOME`, `switching`, `loadToken` | — | the player's last own canvas `{map, seed, diff}` / a load in progress / the newest load (§2) |
+| `SEED_KEY`, `readSeeds()` | const/fn | stored `{mapId: seed}` for canvases rewoven off-canon (§7b); absent = the canonical seed |
+| `clueSource` | string | where the clues on screen came from: `bake`, `cache` or `fresh` |
+| `themeHue`, `MENU` | number/obj | current interface hue (see §10) / menu state machine |
 | `timerBase`, `timerStart` | numbers | per-map **accumulated** play-time + current run start (see §10) |
 | `net`, `onlineRole`, `online`, `coop`, `PROTO_V` | — | multiplayer transport/role/flags |
 | `solving`, `solveQueue`, `wrong` | — | auto-solve state / mistake set |
@@ -163,9 +176,14 @@ the board is ready; every completion path (`finishSetup`, `loadMap`'s rebuild ca
   (`makeClueWorker` serializes `mulberry32` + `genRegionClues` into a Blob; posts `sol`/`regionOf`).
   `syncRegen` is the main-thread fallback (used when Workers are unavailable or `?nowork=1`). The
   worker posts per-region `{progress}` (drives the bar) then the final `clue`/`locked`.
+- **`clueSolver(nbL, val, active, pairs)`**: the solver both the repair and the pruner use, counting plus
+  (with `pairs`) cross-clue subtraction. Its result does not depend on the order rules are applied in,
+  so instead of solving a region again for every trial it keeps the steps of the last solution and
+  `attempt()` redoes only those that rested on the changed clue. That makes both roughly ten times
+  faster **with identical output**; a change here must keep `verifybake` passing. It runs inside the
+  workers, so it may use nothing from outside itself.
 - **`genRegionClues(r)`**: compute true `val` per cell, then greedily *thin* clues while
-  `solvesWith(active)` still succeeds (`basicPass` counting; `advancedPass` cross-clue subtraction
-  on Hard+ only). `extremeKeep` re-shows some 0/9 clues on easy tiers. A demoted
+  the region still solves without them (subtraction on Hard+ only). `extremeKeep` re-shows some 0/9 clues on easy tiers. A demoted
   **`console.warn` fallback** would reveal givens if the solver ever stalled — it should never fire
   in-game (repair prevents it); if it does, that's a regression. `setupPicross` has the analogous
   demoted fallback.
@@ -207,7 +225,10 @@ Replaces the old progress bar; drawn on the game canvas while the clue worker ru
 otherwise idle). All state is in **`GEN`** (~1924): `{active, t0, clueReadyAt, done, kind, tl,
 progress, _pct, _hdr}`.
 
-- **`beginGen(kind, done, cached)`**: `kind` ∈ `'load' | 'map' | 'diff'`. When `cached` is set (this
+- **`beginGen(kind, done, cached, quick)`**: `kind` ∈ `'load' | 'diff'`. `quick` (Continue, coming home
+  from a session, reduced motion, or Options → *Open canvases right away*, `QUICK_KEY`) uses
+  `GTL_QUICK`: no show, the board appears as soon as the clues are ready. It still waits for them and
+  still ends in `genComplete()`. When `cached` is set (this
   map+tier's clues came from the cache, §7) the timeline is `GTL_CACHED` instead — ~901ms total, or
   ~461ms on a `'diff'` switch that skips the bloom — with **no `sc` board-size scaling**, so a cached
   Inferno is no slower than a cached Castle. The shimmer collapses to a flicker because its only job
@@ -227,13 +248,13 @@ progress, _pct, _hdr}`.
   animation can't finish) before the worker returns (`clueReadyAt`), and there's a minimum
   choreographed duration so fast/cached maps still get a satisfying show.
 - **`genComplete()`**: sets `GEN.active=false`, removes `body.generating`, marks the loader done,
-  and runs `GEN.done` (→ `finishSetup` / the map/diff callback).
+  and runs `GEN.done`.
 - **`genUpdateHeader(phase, pct)`**: updates the **top card** DOM — `#genPanel` (opaque card so the
   title/subtitle/bar stay readable over the moving board), `#loadBar` width from `GEN.progress`, and
   the subtitle "`phase · NN%`". Loader CSS: `#loader.gen` is transparent + `pointer-events:none` (so
   scroll reaches the canvas to zoom), `body.generating` hides `#hud`/`#controls`/`#toast`.
 - **Input during load**: gameplay input is gated on `GEN.active` (`keydown`/`mousedown`/`mousemove`/
-  `wheel`), and `scheduleSave` bails — so a half-generated board is never mutated or persisted. The
+  `wheel`), and `BOARD` is null — so a half-generated board is never mutated or persisted. The
   **camera stays live**: wheel, `+`/`−`, `F` zoom/fit, and **middle-button (or space) drag pans**
   the board while it loads (the pan branches sit *above* the `GEN.active` gate in `mousedown`/
   `mousemove`).
@@ -245,101 +266,96 @@ progress, _pct, _hdr}`.
 - **`loop(now)`** (~ late file): the single rAF loop (started once via `startLoop()`). If
   `GEN.active` it calls `drawGen` and returns; otherwise it advances camera tweens, runs the
   auto-solve queue / hint pulse, and draws only when `needsDraw` or an animation is in flight.
-- **`draw()` → `drawViewport(player, now, …)`** (~3513): paints cells (region tint, or
-  light/dark from `state`, or the pixel-art **reveal cross-fade** timed by
-  `(now - regionDoneAt[r]) / 900`), the fine grid, clue **numbers** (skipped once a region is
-  revealed; fade when satisfied, red when contradicted), thick **region borders**, and the sudoku/
-  picross plots.
+- **`draw()` → `drawViewport(player, now, …)`**: each pane keeps two cached layers (`paneLayers`) —
+  `paintBase` (cells: region tint, light/dark, the pixel-art reveal) and `paintTop` (grid, clue
+  numbers, region borders, plots) — and draws only the moving parts (hover, cursors, selection, hint,
+  reveal fades) over them, so moving the mouse does not repaint the board. **Anything that changes
+  what is on the board must say so**: `markDirty(i)` / `markDirtyRegion(r)` repaint a patch,
+  `boardGen++` the lot. A camera or theme change rebuilds them by itself. The *drawing* journey
+  compares the cached picture with a full repaint.
 - **Camera**: per-player `view {x,y,s}`; `fitView`, `zoomCenter`, wheel zoom (instant), `animateView`
-  (450ms cubic tween), pan. Solo = one player full-screen; local co-op splits into panes.
-- **Input**: `cvs` `mousedown`/`mousemove`/`wheel`, window `keydown`. `setCell(i, s)` is the single
-  board-mutation choke point (guards on `regionDone`, `gameWon`, `locked`, `zoneOf`); it updates
-  `state`, the `wrong` set, calls `checkRegion`, `scheduleSave`, `netEmit`. (`GEN.active` isn't
-  checked inside `setCell` — it's gated upstream in the input handlers + `scheduleSave`; see §5/§8.)
+  (450ms cubic tween), pan. `fitScale` may go below the usual minimum zoom so a large canvas fits a
+  phone. Solo = one player full-screen; local co-op splits into panes.
+- **Edits**: `commitEdits(cells, digits, by, …)` is the single mutation choke point. `setCell`,
+  `setZoneDigit`, undo, clearing errors and co-op all end there. `cellOpen(i)` / `digitOpen(z, p)`
+  decide what may change: never a solved region, a sudoku given, or a finished board.
+- **Input**: `topDialog()` is asked first by keyboard, mouse, touch and pad alike — while a dialog or
+  the menu is up, nothing reaches the board. `syncDialogs()` watches every `.overlay` and the menu,
+  makes what is underneath `inert`, and moves the focus in and back. The canvas takes focus: arrows
+  move a square cursor (`moveCursorTo`), `Z`/`X`/digits/`Delete` act on it, and `#boardLive` reads it
+  out (`describeCell`). A touch waits 140 ms (`layTouch`) before it stitches, so a pinch leaves no
+  mark; a whole drag is one undo step.
 
 ---
 
 ## 7. State, sharing, multiplayer, QoL
 
-- **Save** (per map, autosave): `stateKey()` = `proverbs2-<map>-v3`, `zonesKey()` = `…-plots`,
-  `timerKey()` = `…-time` (accumulated play-time, see §10), `picKey()` = `…-pic` (per-patch picross
-  tier), plus two **menu summaries** the grid reads without building a board: `progressKey()` =
-  `…-pct` (`boardPercent()`) and `doneKey()` = `…-done` (`regionDone` as one `'0'/'1'` per region id,
-  `REG_COUNT` chars — see §10). `scheduleSave()` (debounced; bails when
-  an online *joiner* or during `GEN.active`) writes `state` + zone entries + the timer to
-  `localStorage`; `loadSave()` restores them (and `timerBase`) and recomputes the `wrong` set against
-  the current `sol`. The summaries are also refreshed by `persistMenuSummary()` at the end of
-  `finishSetup`/`loadMap` (so pre-`doneKey` saves backfill on first open) and never written for a map
-  that has no save. `resetGame()` clears **all six** per-map keys and cancels any in-flight debounced
-  save. Other keys: `MAP_KEY` (`proverbs2-map`, last map), `DIFF_KEY` (default tier),
+- ⚠ **The rule above all others: nobody loses progress.** Every write goes through `src/saves.js`; read
+  its header before touching it. In short:
+  - **`BOARD` says whose marks are on screen.** Only `owner: 'solo'` is ever stored. A borrowed co-op
+    board, a match, and a board whose save could not be read are never written, whatever is pressed.
+    The save key is taken from `BOARD.key`, fixed when the board became ready, so a switch or a
+    disconnect cannot redirect a write.
+  - **`commitBoard()` runs under a Web Lock** shared by all tabs (a storage lease where there are
+    none), and only if storage still holds what this board was read from (`base`). Otherwise it is a
+    conflict: both versions are kept and the player chooses (`resolveConflict`).
+  - `putSlot()` writes a whole record, reads it back, and restores the old one if any part fails.
+    `flushSave()` waits for the outcome; `scheduleSave()` debounces onto it (400 ms). A failure shows
+    `#saveNote`, and anything that would replace the board stops and asks (`#saveModal`).
+  - **A closing page cannot wait for a lock**, so `saveOnHide()` writes a journal
+    (`proverbs2-pending-<tab>|<key>`), which `recoverPending()` folds in under the same rules.
+  - **Before anything replaces a stored save** (reset, import, keeping a friend's board, a conflict),
+    `keepCopy()` puts the old one under `proverbs2-keep-<map>|<seed>|<stamp>`. No copy, no
+    replacement. Copies are listed in ⋯ → Share, can be restored, and are never deleted automatically.
+- **Keys** (per map, the same as in every earlier release): `stateKey()` = `proverbs2-<map>-v3` plus
+  `-plots`, `-time` (play-time, §10), `-pic` (per-patch picross tier), and two **menu summaries** the grid
+  reads without building a board: `-pct` (`boardPercent()`) and `-done` (`regionDone` as one
+  `'0'/'1'` per region id, `REG_COUNT` chars — see §10). `-plots` may end with one extra object
+  `{t, hid}`: digits an easier tier's givens cover, so they are back on the harder one. Other keys:
+  `MAP_KEY` (`proverbs2-map`, last map), `DIFF_KEY` (default tier),
   `THEME_KEY` (`proverbs2-hue`), `MAP_SORT_KEY`, `LAST_SOLO_KEY` (Continue target), `MUSIC_VOL_KEY`,
-  `MUSIC_ON_KEY` (`proverbs2-musicon`, persisted on/off), `PAD_KEY`, `proverbs2-quotes`,
-  `proverbs2-advseen`. `saveNow()` is the immediate (non-debounced) write; `scheduleSave` debounces
-  onto it, and `pagehide`/`visibilitychange` flush it so the last stitch survives a fast close.
-  *After the zero-given change, an old save may have a few marks that now mismatch a repaired `sol`
-  pixel — they surface as mistakes; "Clear my errors" fixes them.*
-- **Board cache** (IndexedDB, `proverbs2-boards`): the *generated board* is persisted so a revisit
-  skips the expensive stages. Measured cost of a cold build: `weaveTexture`+`repairTexture` 0.6–2.1s,
-  and the clue worker 1.1s (Castle/Medium) to **35s** (Angels/Medium) — Very Hard is ~6.5× Medium.
-  Everything else rebuilds in <50ms total, so **only two arrays are cached**:
-  - `sol[]` — keyed by **map** (`sol|<map>|<seed>|<GW>x<GH>|<GEN_COMPAT>`). Frozen after
-    `repairTexture`, hence identical on every tier. A hit skips `weaveTexture()`.
-  - `clue[]` — keyed by **map + difficulty** (`clue|…|<difficulty>|<GEN_COMPAT>`). A hit skips the
-    worker. `locked` is restored as all-zero (it must be); picross/sudoku clue cells are *not* taken
-    from the blob — the restore loop is organic-cells-only, mirroring the worker merge.
-
-  `sol` records are never evicted (~125KB for all 8 maps); `clue` is LRU-capped at `BCACHE_CLUE_MAX`
-  (12). Entry points: `prepareSolution()` wraps `weaveTexture` at the two drivers (`startGeneration`,
-  `rebuildForMap`); `regenClues()` consults the cache and falls back to `regenCluesFresh()`.
-  `clueCacheProbe()` decides whether `beginGen` gets the short `GTL_CACHED` beat (§5).
-  Every helper resolves to `null`/no-op on any failure, so blocked storage just means no cache.
-  **`clueMatchesSol()` re-derives every restored clue from the restored `sol` and rejects the whole
-  entry on any mismatch** — that's what makes a forgotten `GEN_COMPAT` bump self-healing.
-  `?nocache=1` bypasses the cache; `?audit=1` disables it (`BCACHE_OFF`) so the audit always
-  exercises real generation.
-- **Share**: `exportCode()` / `importCode()` / `applyImported()` (~2558+); `SHARE_VER = 7` — v7 adds
-  the board's **seed** (4 bytes, big-endian, immediately after the map id) so a rewoven canvas
-  survives the round trip (§7b); pre-v7 codes decode as the canonical seed. v6 adds
-  the per-patch **picross tiers** (`picTier`, §4) after the zone blocks, because the recipient
-  regenerates the board locally before replaying progress. v3/v4/v5 still decode (`pics` = null →
-  shape every patch at the code's own difficulty). Older note: `SHARE_VER = 5` — v5
-  encodes the map by **id** (`[2]`=idLen, then ASCII id), so reordering `MAPS` no longer corrupts a
-  code. v3/v4 codes still decode via the **frozen** `LEGACY_MAP_IDS` table (the v4 `MAPS` order) —
-  never edit it. Exports the whole canvas as a `NPXS…` code or `.npxs` file; import replays progress.
-- **Multiplayer**: `net` transport + `onlineRole` (`'host'|'join'`); `PROTO_V = 1`;
-  `netEnvelope`/`netSend`/`netEmit` (~3217). A `hello`/`hello-ack` handshake requires matching
-  **`BOARD_COMPAT`** (bumped only on share/snapshot-format or net-protocol changes — *not*
-  `APP_VERSION`, so UI releases don't break co-op, and *not* `GEN_COMPAT`, see §8.6). Since the
-  snapshot **is** `exportCode()`, a `SHARE_VER` bump is always a `BOARD_COMPAT` bump.
-  Host owns the canonical save; only the host may push `snapshot`/
-  `resync` (guarded on `hostPid`).
+  `MUSIC_ON_KEY`, `PAD_KEY`, `QUICK_KEY`, `proverbs2-quotes` (per map *and* weave), `proverbs2-advseen`.
+- **Board cache** (IndexedDB, `proverbs2-boards`): generated boards, disposable, never a player's
+  record. `sol` is keyed by map + seed (**before** picross shaping, so it is tier-independent), `clue` by
+  map + seed + tier, `pic` holds the shaped patches. `bcacheTrim()` keeps the 12 most recently used of
+  each kind. Every helper resolves to `null`/no-op on any failure, so blocked storage just means no
+  cache. **`clueMatchesSol()` and the clue count reject a damaged or truncated entry**, which is then
+  generated again. `?nocache=1` bypasses the cache; `?audit=1` disables it (`BCACHE_OFF`).
+- **Share**: `exportCode()` / `decodeCode()` / `importCode()`; `SHARE_VER = 7` — the map **id**, the
+  board's **seed** (4 bytes, big-endian, §7b), dims, sudoku entries, per-patch **picross tiers** (v6+;
+  the recipient regenerates locally) and the marks. v3–v6 still decode, v3/v4 via the **frozen**
+  `LEGACY_MAP_IDS` table — never edit it. `decodeCode` accepts only a complete code (exact length,
+  legal values) and `payloadFits` checks it against this build's canvas **before** anything changes.
+  Digits land only in editable squares.
+- **Multiplayer**: `net` transport + `onlineRole` (`'host'|'join'`). A `hello`/`hello-ack` handshake
+  requires matching **`BOARD_COMPAT`** (bumped only on share/snapshot-format or net-protocol changes —
+  *not* `APP_VERSION`, so UI releases don't break co-op, and *not* `GEN_COMPAT`, see §8.6).
+  - **The host decides the order.** A guest never changes its board itself: it sends `edit` and shows
+    a preview (`coPend`, read through `shownCell`/`shownDigit`); the host applies edits as they arrive
+    and broadcasts `apply` with a revision number (`publishEdit`). A guest that sees a gap asks for a
+    fresh `snapshot` (board + who placed what). Undo and *clear my errors* are requests too, carried
+    out by the host per player. The tier, the weave and the canvas are fixed while connected.
+  - **`endSession(next?)` is the only way out** of a session or a match, for every exit, and ends on
+    the player's own canvas (or `next`). `keepSharedBoard()` is the only way a shared board becomes
+    the guest's own.
 - ⚠ **Peer identity is the connection, never `msg.pid`** — see §7d. Every authorisation
-  decision in `onNetMessage` reads `netOrigin(msg, from)`; `msg.pid` is a display hint that the
-  sender controls and must never be used for a guard. **Undo is per-player in co-op**: each player has its own
-  `pl.editStack` of authored edits, and `undoOwn` reverts only that player's tiles/digits (skipping
-  teammate-changed cells and already-completed regions), replaying the reverse through the normal
-  move channel — solo keeps the whole-board snapshot `undoStack`. `saveCoopToLocal()` (~3342) lets a
-  guest keep the shared board as their own solo save. Local split-screen co-op uses `players[]`/
-  panes; `coop`/`online` flags distinguish modes.
+  decision reads `netOrigin(msg, from)`; `msg.pid` is a display hint that the
+  sender controls and must never be used for a guard.
+- **Undo**: solo = whole-stroke snapshots. Co-op = per-player strokes that remember each square's
+  earlier value *and owner* and the edit's revision; a square someone has changed since is skipped.
 - **Per-contributor co-op events**: every mark records **who placed it** in `cellOwner[i]`
   (`'me'` = this machine's local player/solo, `'L'+id` = a local split-screen seat, or a peer's
-  **pid**; zones use `zone.owner[]`), set via `ownerForEdit()` off `coopActor` (local input) /
-  `remoteOwner` (set in `applyRemote`). This drives audience routing so events go only to whoever
+  **pid**; zones use `zone.owner[]`). This drives audience routing so events go only to whoever
   earned them: **mistakes** (`maybeMistakePrompt`) count each owner's own wrong cells — solo/online
   show the shared `#mistakeModal` for *your* four, local split-screen shows a **pane card**; a
   teammate's four raises an online **notice**. **Region quotes** (`dispatchQuote` ← `maybeShowQuote`)
   go to `regionContributors(r)`: contributors get the modal / pane card, online non-contributors get
-  a **"Player X finished a region" notice** with a *View quote* button. `clearErrors(seat?)` sweeps
-  only that owner's tiles, and the co-op `{t:'clear'}` move now means "sender clears **their own**"
-  (⚠ `BOARD_COMPAT` bump). Pane cards live in `#paneCards` (`layoutPaneCards` pins them to
-  `localPaneRect`); online notices in `#coopNotes`. Reset every board-swap path (`cellOwner.fill`,
-  `zone.owner=null`, `mistakeFlagged.clear()`, `clearPaneCards`/`clearCoopNotes`).
-- **QoL**: `pushUndo`/`undo`/`clearUndo` (solo = whole-stroke snapshots; co-op = per-player authored
-  edits, see §7 multiplayer); `giveHint(pl)` (~2830) points at
-  a forced move near the cursor; auto-solve via `solving`+`solveQueue` (PIN-gated); mistake handling
-  via the `wrong` set + `checkRegion`/`checkWin` + a forgiving modal; the **per-map play timer** and
-  **Options/theming** (§10); gamepad support.
-- **Quotes**: `MAP_QUOTES[map][regionId]`; `maybeShowQuote()` (~2344) fires when a region *and* its
+  a **"Player X finished a region" notice** with a *View quote* button. Pane cards live in
+  `#paneCards`; online notices in `#coopNotes`.
+- **QoL**: `giveHint(pl)` points at a forced move near the cursor; auto-solve via
+  `solving`+`solveQueue` (PIN-gated); mistake handling via the `wrong` set + `checkRegion`/`checkWin` +
+  a forgiving modal; the **per-map play timer** and **Options/theming** (§10); gamepad support.
+- **Quotes**: `MAP_QUOTES[map][regionId]`; `maybeShowQuote()` fires when a region *and* its
   attached plots are done; clicking a finished region replays it.
 
 ### 7a. Baked boards — the pipeline output, shipped
@@ -355,11 +371,9 @@ expensive half of generation now ships as data. Three artifacts, produced by `ba
 | `boards/<map>.js` | lazy, 26–122 KB (556 KB total) | per map × all 5 tiers, **organic cells only**, plus `n` = the expected clue count per tier | 4 bits/cell (`15` = no clue), base64, wrapped in `BAKED.put(id, compat, …)` |
 
 - **Loaded as a script tag, not `fetch`** (`BAKED.load`): fetch/XHR is CORS-blocked on `file://`,
-  script tags are not, so opening `index.html` straight off disk still works. `clueCacheProbe()` is
-  the warm point — it wraps every board build, so `regenClues` can then read the payload
-  synchronously. ⚠ It *awaits* that load before `beginGen()` raises the loading screen, so
-  `menuLaunch()` also kicks off `BAKED.load(id)` the moment a canvas is picked; drop that prefetch
-  and a slow connection leaves the player on a bare canvas for the length of the download.
+  script tags are not, so opening `index.html` straight off disk still works. `openBoard()` starts the
+  download first thing and waits for it (`BAKED.ready`, at most 8 s, then the board is generated)
+  while the old board is still up, so `regenClues` can read the payload synchronously.
 - **Seed vs map**: `BAKED_LAYOUT` is keyed by **map only** — the partition, region ids and plot
   geometry are what keep `MAP_QUOTES` keys, `doneKey` masks and the menu card previews valid.
   `BAKED_SOL`/`boards/*.js` are keyed by **map + seed**, so a non-canonical seed simply misses and
@@ -381,6 +395,8 @@ expensive half of generation now ships as data. Three artifacts, produced by `ba
   `node _headless.js verifybake <maps>`. (A new map uses `_release_map.js` instead, §8.11.) The
   payload is produced *in the browser* on purpose: the first pipeline stage is a canvas draw, so any
   Node reimplementation would defeat the point that the shipped bytes are what the shipped code makes.
+- **Private maps never go through the fold** (§7e): `_bake_boards.js` refuses a payload, a record or a
+  `boards/` file of one, needs every *public* map for a full fold, and names the maps to re-seal.
 - **`_bake_boards.js` upserts.** It replaces or adds only the maps it is handed and keeps every other
   inline record byte-for-byte. `BAKED_COMPAT` is **one** stamp for every inline record, so when it
   differs from `GEN_COMPAT` the fold is FULL: it demands a payload for every map and refuses
@@ -392,8 +408,8 @@ expensive half of generation now ships as data. Three artifacts, produced by `ba
 ### 7b. Custom seeds — reweaving a canvas
 
 `reweaveCanvas(seed)` (⋯ → **🎲 New weave**, `#reweaveModal`) rebuilds the current canvas at a
-different seed; `reweaveCanvas(null)` puts it back on the canonical one. `customSeeds` (persisted
-under `SEED_KEY`) holds the per-map override, and `seedFor(id)` is what generation reads.
+different seed; `reweaveCanvas(null)` puts it back on the canonical one. `SEED_KEY` stores the player's
+choice per map; `seedFor(id)` reads it when *their* canvas opens. The board on screen has `SEED`.
 
 **The one idea that makes this cheap: a seed changes the puzzle, never the layout.**
 
@@ -409,22 +425,14 @@ under `SEED_KEY`) holds the per-map override, and `seedFor(id)` is what generati
   it always was (nothing to migrate). `resetGame()` clears only the current weave's slot.
 - **The bake is seed-gated**: `bakedSol()`/`bakedClueStr()` bail when `SEED !== mapDef().seed`, so a
   rewoven canvas misses the shipped payload and takes the full generation path — the long loading
-  screen, which is the point of asking for one. `menuLaunch` skips the prefetch for it too. The IDB
+  screen, which is the point of asking for one. The IDB
   cache keys already carried `SEED`, so rewoven boards cache separately for free.
-- **Share/co-op**: `SHARE_VER` 7 carries the seed (4 bytes, big-endian, right after the map id).
-  A recipient rebuilds locally before replaying, so a code that didn't name its weave would have
-  them rebuild the canonical board and read every mark as a mistake. Since the co-op snapshot **is**
-  `exportCode()` (`onNetMessage` `hello-ack`), this covers online play with no protocol change of
-  its own. `importCode` adopts the seed *before* rebuilding and forces the full-rebuild branch —
-  `regenClues` alone is not enough, because a new seed means a new `sol[]`.
-- **An adopted weave is never recorded as yours.** `setCustomSeed(id, seed, adopted)` skips the
-  `SEED_KEY` write when the weave came off the wire (a co-op `snapshot`/`resync` passes
-  `importCode(..., { adopted: true })`) or during a match. The in-memory write must still happen —
-  `seedFor()` drives generation — but persisting it would give every per-map key the peer's
-  `-s<seed>` suffix, so the player's own save for that canvas would silently stop resolving
-  (0.33.0 fixed exactly that). `persistSeeds()` is the deliberate commit, and `saveCoopToLocal()`
-  is the one place that calls it: that *is* the player claiming the board.
-- Blocked while `online`: everyone in a session shares one board.
+- **Share/co-op**: a code carries the seed. A recipient rebuilds locally before replaying, so a code that
+  didn't name its weave would have them rebuild the canonical board and read every mark as a mistake.
+- **A borrowed weave is never recorded as yours.** `SEED_KEY` is written by `recordSeed()` only when the
+  player's own board is placed or they keep a shared one. Recording a peer's seed would give the map's
+  save keys that weave's suffix, and the player's own canvas would seem to be gone.
+- Refused while `online` or in a match: everyone in a session shares one board.
 
 ### 7c. Versus (PVP) — competitive matches
 
@@ -435,49 +443,31 @@ of the feature). `PVP.active` is the master gate; `pvpLive()` = active **and** `
 | | Shape | Why |
 |---|---|---|
 | `PVP.mode === 'local'` | **Territory** on ONE shared board; each region claimed by whoever placed the most correct tiles | You cannot stop someone reading the other half of a shared screen, so the same canvas is the *design*, not a leak. Also avoids duplicating the global board arrays. |
-| `PVP.mode === 'online'` | **Race** on SEPARATE boards, same puzzle | Every client already builds identical bytes from map+seed+difficulty+picTier, so this is nearly free: stop calling `netEmit`, exchange summaries instead. |
+| `PVP.mode === 'online'` | **Race** on SEPARATE boards, same puzzle | Every client already builds identical bytes from map+seed+difficulty+picTier, so this is nearly free: send no edits, exchange summaries instead. |
 
-- **Local versus rides on `coop = true`** (`startPvpLocal` → `startCoop` → `pvpBegin`). Seats, panes,
+- **Local versus rides on `coop = true`** (`startPvpLocal`). Seats, panes,
   per-seat undo and the `'L'+id` owner tokens are already exactly what territory scoring needs, so
-  nothing else in the codebase has to learn about a third mode. A pad joining mid-match re-derives
-  `PVP.seats`; tokens are only ever **appended**, so the indices in `PVP.claim` stay valid.
-- **Scoring** (`regionOwnerTally` → `claimRegion`, hooked into **both** `checkRegion` *and*
-  `checkZone` behind `!silent`): most correct tiles takes the region, a tie goes to `lastEditOwner`
-  (steal-on-the-last-stitch). Wrong tiles count for nobody, so sabotage earns nothing.
-  `ownerCorrectCount` is O(N) and is called from the **2Hz `pvpTick`**, never per stitch.
-- **Online protocol** (`BOARD_COMPAT` 6): `pvp-setup` / `pvp-ready` / `pvp-start` / `pvp-progress` /
-  `pvp-done` / `pvp-result` / `pvp-cancel`. Board agreement reuses `exportCode()` — a v7 code already
-  *is* a complete board identity — imported with the new **`importCode(code, cb, silent, {blank:true})`**
-  option, which zeroes the decoded payload so the recipient adopts map/weave/tier/patch-tiers and
-  starts empty. No `SHARE_VER` bump.
-  ⚠ **Every host→guest case repeats the `snapshot` guard** (`onlineRole === 'join' && msg.pid ===
-  hostPid`). `PeerNet` is a star that rebroadcasts guest frames verbatim, so without it any guest
-  could forge a `pvp-result` at every other guest.
-- **The host is the referee.** A guest that meets the rule sends `pvp-done` and *waits*;
-  only `pvpDeclare` (host) mints `pvp-result`, and a client displays nothing else. There is no clock
-  sync anywhere in this codebase, so **`pvp-start` carries `durationMs`, never an absolute time** —
-  each peer runs its own countdown for display and the host's expiry is what ends the match.
-- **The decided mask never encodes colour.** `pvpEncodeMask` keys on `state[i] !== 0` alone
-  (bitmask → varint RLE → base64, falling back to raw packed bits so a frame can't exceed the raw
-  size; ~772B for a mid-game 57,600-cell board). `pvpRenderMini` paints it over `regionOf`/
-  `regionTint` and **never reads `sol` or `cellCol`** — that is the whole leak-proof argument.
-  Cursor presence is suppressed in a match for the same reason (`maybeSendPresence`).
-- **A match never persists** — the single most important property. `pvpBegin` banks
-  `PVP.restore = {code: exportCode(), timerBase, timerStart, quotes}` *before* `clearBoardState()`
-  (an in-memory-only wipe factored out of `resetGame`), and `pvpTeardown` replays it. Every write
-  path bails on `PVP.active`: `saveNow`, `scheduleSave`, `persistMenuSummary`, `persistTimer`,
-  `saveQuotes`, `saveCoopToLocal`, `resetGame`, plus the `timerStart` assignment in `setCell`.
-  Two subtle ones: `setCustomSeed` skips **only** the `SEED_KEY` write (the in-memory `customSeeds`
-  write must still happen — `seedFor()` drives generation), and `importCode` skips the `DIFF_KEY`
-  write while keeping the in-memory tier change.
-- **Gated during a match**: `startSolve`, `reweaveCanvas`, `setDifficulty`/`setDefaultDifficulty`,
-  `loadMap`, `resetGame`, `netEmit`/`netResync`, `maybeSendPresence`, `saveCoopToLocal`, and
-  `setCell` outside `phase === 'live'`. `body.versus` hides the matching controls — that is the
-  courtesy half; the JS guard is the real one. Quotes route to a toast (`dispatchQuote`).
+  nothing else in the codebase has to learn about a third mode.
+- **Scoring** (`regionOwnerTally` → `claimRegion`): most correct tiles takes the region, a tie goes to
+  the last to edit it. Wrong tiles count for nobody. `pvpStat`/`pvpCompare`/`pvpLeader` are the **one**
+  ranking behind the bar, the referee and the result: regions, then correct tiles; level is a draw.
+- **Starting together.** The host sends `pvp-setup` (a blank `exportCode(true)`), each guest builds the
+  board, exchanges `pvp-ping`/`pvp-pong` to learn the difference between the two clocks, and reports
+  `pvp-ready`. Only when everyone in the room is ready can the host send `pvp-start` with a moment on
+  its own clock and the final roster. Nobody joins after that.
+- **The host is the referee.** A guest that meets the rule sends `pvp-done` with the time and *waits*;
+  the host allows `PVP_CLAIM_MS` for an earlier finisher still in transit. A timed match ends for
+  everyone at the same moment, input stops, and final tallies are collected (`PVP_TALLY_MS`) before
+  `pvpDeclare`. A client displays nothing but `pvp-result`.
+- **The decided mask never encodes colour.** `pvpEncodeMask` keys on `state[i] !== 0` alone, and
+  `pvpRenderMini` paints it over `regionOf`/`regionTint` and **never reads `sol` or `cellCol`** — that is
+  the whole leak-proof argument. Cursor presence is suppressed in a match for the same reason.
+- **A match never persists** — the single most important property. `pvpBegin` opens its board through
+  `openBoard({owner: 'match'})`, which first stores the player's pending edits (no match if that
+  fails) and then has a board nothing may save. `endSession()` reopens their own canvas from storage.
 - **UI**: `#pvpBar` (shared scoreboard strip), `#pvpPanel` + `#pvpMini` (online opponents +
   minimap), `#pvpLobbyModal`, `#pvpResultModal` — all **static markup**, because the `.overlay`
-  scrim listener runs once at parse time. Claimed-region outlines are drawn in `drawViewport`
-  after the neutral border pass, deliberately leaving the revealed artwork alone.
+  scrim listener runs once at parse time.
 
 ### 7d. The online trust model — who is allowed to say what
 
@@ -501,9 +491,8 @@ field the sender wrote. The rule now, in one line: **identity is the connection 
   `coopPeers[origin]` to already exist (created in `net.on('peer')`); a guest accepts only
   host-attested origins, capped at `NET_MAX_PEERS`. `peerLabel()` keeps its numbering in a separate
   `peerNums` map so that *naming* a peer can never enrol it.
-- **A versus match refuses `move`/`resync`/`snapshot`** — the boards are independent, so nothing
-  about them may cross the wire. The send side (`netEmit`/`netResync`) was always gated; the receive
-  side is now too.
+- **A versus match refuses `edit`/`apply`/`snapshot`** — the boards are independent, so nothing
+  about them may cross the wire. The host forwards only `NET_RELAYED` types between guests.
 - **What this does not fix, and cannot**: online versus scoring. Each client scores its own board
   and reports it (`pvp-done`/`pvp-progress`), and the host has nothing to check that against — every
   client already holds `sol[]`, which is what makes independent generation possible in the first
@@ -539,8 +528,7 @@ the baked `sol` (a 1-bit silhouette of the picture) would all still be in `index
   from then on the map is an ordinary map — generation, saves, share codes, co-op, versus all run
   unchanged. A stale half (sealed at an older `GEN_COMPAT`) is skipped, so the board just generates.
 - **The gate is `mapLockedOut(id)`**, and it must stand in front of anything that reads those tables
-  for a map: `menuPlay` (cards, Continue), `menuLaunch`, `loadMap`, `importCode` (share codes, co-op
-  `hello-ack`/`snapshot`/`resync`, versus setup — it prompts, then re-enters itself), `menuJoin`
+  for a map: `menuPlay` (cards, Continue), `openBoard`, `importCode`, `takeSnapshot`, `pvpGuestSetup`, `menuJoin`
   (picks an open map rather than asking), the card renderer (`menuLockedCard`, `menuLoadImg`,
   `menuPreloadCards`) and the three harness loops. ⚠ A new path that builds a board from a map id
   needs the same check, or it will try to load `src: null`.
@@ -551,14 +539,12 @@ the baked `sol` (a 1-bit silhouette of the picture) would all still be in `index
   they need the content. That is by design.
 - **Tooling**: the harnesses skip locked maps unless given the code — `?audit=/?bake=/?verifybake=`
   take `&pin=<code>` (honoured only in those modes), and `_headless.js` reads it from the
-  **`LOCK_PIN`** env var (hooks refuse a locked map without it; `smoke` skips it). A `?bake=all`
-  without a pin therefore can't produce this map's payload, which a FULL fold of `_bake_boards.js`
-  will notice.
+  **`LOCK_PIN`** env var (hooks refuse a locked map without it; `smoke` skips it and says so).
 - **Re-sealing** (new art, or a `GEN_COMPAT` bump): release the map the ordinary way, in plain text,
   in a throwaway worktree (`node _release_map.js <src>.npxsmap.json --id <id> --name "…"` — insert,
   audited bake, fold, gate), then from the real checkout
   `LOCK_PIN=… node _lock_map.js <id> --from <worktree>` writes `locked/<id>.js`, and
-  `--check` proves the shipped file decrypts to exactly that release. Then
+  `--check` proves the shipped file decrypts to exactly that release, baked at the current `GEN_COMPAT`. Then
   `LOCK_PIN=… node _headless.js verifybake <id>` and `smoke`. The plain-text source
   (`*.npxsmap.json`, the photos) is gitignored — never commit it.
 - **What this does not protect**: a 12-digit code is ~40 bits; PBKDF2 makes guessing slow, not
@@ -580,7 +566,7 @@ the baked `sol` (a 1-bit silhouette of the picture) would all still be in `index
    loops in `genRegionClues`/`setupPicross` are demoted `console.warn` fallbacks — if they ever fire
    in-game it's a regression. `?audit=1` is the guardrail.
 4. **The clue Worker must stay self-contained.** `makeClueWorker` serializes `genRegionClues` (and
-   any helper it calls) by `.toString()`; a new dependency that isn't serialized breaks *only* the
+   any helper it calls, today `clueSolver`; `weaveInWorker` does the same for the weave) by `.toString()`; a new dependency that isn't serialized breaks *only* the
    worker path (the sync fallback masks it). Keep `genRegionClues` closure-free re: worker.
 5. **Hand-layout region ids are used verbatim** (not recompacted) so they align with `MAP_QUOTES`
    keys and saved region-done flags. Don't renumber them.
@@ -644,6 +630,10 @@ the baked `sol` (a 1-bit silhouette of the picture) would all still be in `index
      will fail to decode the snapshot (unknown id). Expected; don't bump `BOARD_COMPAT` for it, which
      would split co-op on every map.
 
+12. **One way in, one way out.** Never replace the board except through `openBoard()`, never end a session
+   except through `endSession()`, never write a save except through `src/saves.js`. Each of the bugs
+   that once cost progress was a second path around one of these.
+
 ---
 
 ## 9. Where to change X
@@ -657,22 +647,24 @@ the baked `sol` (a 1-bit silhouette of the picture) would all still be in `index
 | Tune the loading animation | `GTL_BASE` (timeline), the `sc` scale in `beginGen`, `drawGen`; `GTL_CACHED` for the short cache-hit beat (keep every divisor non-zero — `drawGen` divides by `regDur`/`shimIn`/`settle`) |
 | Board caching / eviction | the board-cache block just above `startGeneration` (§7); `BCACHE_CLUE_MAX`, `clueMatchesSol`, `prepareSolution`, `regenCluesFresh` |
 | Re-bake after a generation change | §7a — `node _headless.js bake all` → `node _bake_boards.js .scratch/bake` (FULL fold: needs every map) → **`node _headless.js verifybake all` must pass** |
-| Custom seeds / reweaving | §7b — `seedFor`/`layoutSeed`/`setCustomSeed`, `seedSuffix` in `stateKey`, `reweaveCanvas`, `#reweaveModal` |
-| Baked-board plumbing | §7a — the baked-boards block above the cache (`BAKED*`, `packBits`/`packNibbles`), and the seams in `buildLayout`/`prepareSolution`/`regenClues`/`clueCacheProbe` |
+| Custom seeds / reweaving | §7b — `seedFor`/`layoutSeed`/`recordSeed`, `saveKeyFor`, `reweaveCanvas`, `#reweaveModal` |
+| Baked-board plumbing | §7a — the baked-boards block above the cache (`BAKED*`, `packBits`/`packNibbles`), and the seams in `buildLayout`/`prepareSolution`/`regenClues`/`boardCacheProbe` |
+| Saving, conflicts, earlier versions | §7 — `src/saves.js`, then `node _build_game.js` and `node _journeys.js save guest import` |
+| Co-op edits / ordering | §7 — `src/session.js` (`askEdit`, `hostEdit`, `publishEdit`, `applyConfirmed`); a protocol change bumps `BOARD_COMPAT` |
 | Add / change a UI icon | the `#icSprite` `<symbol>`s at the top of `<body>` (24px grid, 2px round stroke, duotone = `fill="currentColor" fill-opacity=".2"`) + a `.ic-<name>{--ih;--is;--il}` colour rule in the icon-set CSS block (omit it to follow the theme hue). Markup: `<i class="ic [tile]" data-ic="name">` (swapped by `hydrateIcons()` at boot); JS: `ic(name, cls)`; canvas: `drawIconOnCanvas`. The helpers live in a small `"use strict"` script right after the sprite — keep its double quotes, the dev-tool builders key on the main script's first `'use strict';` (§8.7). No emoji in UI chrome |
 | Change colours / theme | edit `:root` HSL vars (CSS chrome) **and** `buildPalette()` (canvas `C` + `TINTS`) together; both key off `--hue`/`themeHue`. Add/adjust theme swatches in `THEME_PRESETS` (§10) |
 | The home menu / map grid | §10 — `#menuScreen` markup, `showMenu`/`menuShowView`/`menuOpenGrid`/`menuPlay`, sort in `menuSortedIds` |
 | Map-card thumbnails / unlocked-region previews | §10 — `menuRenderCard`/`menuCardNode`/`menuArtCols`/`menuPlotRects`/`menuRefreshCards`, warmed by `menuPreloadCards`; the unlocked set is `doneKey()` (§7) |
-| The play timer | §10 — `timerTotal`/`timerPause`/`persistTimer`, `timerKey()` |
-| Versus rules / scoring | §7c — `PVP`, `regionOwnerTally`/`claimRegion` (hooked in `checkRegion` **and** `checkZone`), `pvpEvaluate`, `pvpTick` |
-| Versus protocol | §7c — the `pvp-*` cases in `onNetMessage` (⚠ keep the `origin !== hostPid` guard on every host→guest type), `pvpEncodeMask`/`pvpDecodeMask`, `pvpHostArbitrate` |
+| The play timer | §10 — `timerTotal`/`timerTouch`/`timerFold`/`timerPause` |
+| Versus rules / scoring | §7c — `PVP`, `regionOwnerTally`/`claimRegion` `pvpCompare`, `pvpCheckEnd`, `pvpTick` |
+| Versus protocol | §7c — `onPvpMessage` (⚠ keep the `asHost`/`asGuest` guard on every type), `pvpEncodeMask`/`pvpDecodeMask`, `pvpClaim`/`pvpDeclare` |
 | A private (access-code) canvas | §7e — `_lock_map.js`, `LOCKED`/`unlockMap`/`lockInstall`, the `mapLockedOut` gates; `LOCK_PIN` for the harnesses |
 | Any new net message type | §7d — authorise on `netOrigin(msg, from)`, **never** `msg.pid`; decide whether it is legal during a match; bound anything it can make grow |
 | Versus UI | §7c — `#pvpBar`/`#pvpPanel`/`#pvpLobbyModal`/`#pvpResultModal` (static markup — the scrim listener runs once at parse time), `buildPvpBar`/`pvpRenderMini`/`openPvpLobby` |
-| Anything that writes localStorage | add a `PVP.active` bail, or a match will clobber the player's real save (§7c) |
+| Anything that writes progress | don't: change `src/saves.js`, which knows whose board it is (§7) |
 | Change the clue rule | `nbhd` construction in `buildLayout` (⚠ affects everything) |
 | Solvability logic | `repairTexture`/`repairRegion`/`repairPicross` and the `genRegionClues` solver |
-| Verify a change | `node _headless.js audit all` (all maps × tiers, parallel); `node _headless.js verifybake all` if generation moved; `node _headless.js smoke` for a real boot of every map; syntax-check the inline script under Node |
+| Verify a change | `node _journeys.js`; `node _headless.js audit all` (all maps × tiers, parallel); `node _headless.js verifybake all` if generation moved; `node _headless.js smoke` for a real boot of every map; syntax-check the inline script under Node |
 | Ship it | bump `APP_VERSION`, add a `CHANGELOG.md` entry, re-bake if generation changed, rebuild dev tools if blocks changed, one clean push |
 
 ---
@@ -714,8 +706,8 @@ Everything here is chrome around the generation core — none of it touches `sol
 - **Sort**: `#mapSort` → `menuSortedIds()` (A–Z/Z–A via `name.localeCompare` — map names now end with
   their emoji so this sorts naturally; newest/oldest via `MAP_ADDED_ORDER`; most/fewest via
   `MAP_META.cells`), reordered in the DOM by `menuApplySort()`, persisted to `MAP_SORT_KEY`.
-- **Launch**: `menuPlay(id)` tears down any live session, records `LAST_SOLO_KEY` (solo only), sets
-  `pendingAfterGen` (co-op start), then `menuLaunch(id)`. **Continue** (`menuContinue`) resumes
+- **Launch**: `menuPlay(id)` ends any live session, opens the canvas (`openBoard`), records
+  `LAST_SOLO_KEY` (solo only) and then starts the co-op session if one was asked for. **Continue** (`menuContinue`) resumes
   `LAST_SOLO_KEY`. Online host/join **delegate to the existing `#onlineModal`** so all code-sharing UI
   is reused. Reopened mid-game via the header **🏠 Menu** button.
 
@@ -735,7 +727,7 @@ Everything here is chrome around the generation core — none of it touches `sol
 ### Play timer (per map, persistent)
 - Total = `timerBase` (banked ms, loaded from `timerKey()`) + live delta (`Date.now() - timerStart`,
   `-1` = paused). `timerTotal()` reads it; `updateTimer()` renders in the `loop`.
-- **Starts/resumes** on the first stitch (`setCell`). **Pauses + banks** (`timerPause()` → folds delta
-  into `timerBase`, persists) on: opening the menu (`showMenu`), switching maps (`loadMap`), tab hidden
-  (`visibilitychange`) and page close (`pagehide`). `persistTimer()` no-ops before a board exists and
-  for online joiners. So closed/background/menu time is never counted, and returning never resets to 0.
+- **Starts/resumes** on the first edit, tile or digit (`timerTouch()`). **Stops** (`timerFold()` banks the
+  delta into `timerBase`; `timerPause()` also saves) on: finishing the canvas, opening the menu, any
+  board switch, tab hidden and page close. It never runs in a match, during auto-solve or on a
+  finished canvas, and is stored only with the player's own board.
