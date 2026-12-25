@@ -157,8 +157,8 @@ async function main(){
   const b = await launch({ chrome: findChrome(opt('chrome')), timeoutMs: 15 * 60000, size: '900,640' });
   const jobs = +opt('jobs') || Math.max(1, Math.min(5, Math.floor(os.cpus().length / 3)));
   try {
-    const q = list.slice();
-    await Promise.all(Array.from({ length: jobs }, async () => {
+    // journeys that measure speed wait for the others, then run one at a time
+    for (const [q, at] of [[list.filter(j => !j.alone), jobs], [list.filter(j => j.alone), 1]]) await Promise.all(Array.from({ length: at }, async () => {
       while (q.length) {
         const j = q.shift(), t = Date.now();
         if (j.upgrade && !old) { res.push({ name: j.name, state: 'skipped' }); console.log('skip  ' + j.name + '  (needs --from <rev>)'); continue; }

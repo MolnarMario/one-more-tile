@@ -432,7 +432,7 @@ journey('quick open: Continue, reduced motion, the option', async env => {
   await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }); const calm = await time('window.__q = false');
   env.note = 'show ' + show + ' ms, quick ' + quick + ' / option ' + opt + ' / reduced motion ' + calm + ' ms';
   ok(Math.max(quick, opt, calm) < show * 0.7, 'quick is quicker: ' + env.note); eq(await p.ev('clueSource'), 'bake', 'from the shipped clues'); ok(/[12]/.test((await p.dump()).state), 'with the save on it');
-});
+}, { alone: true });
 journey('timing: clock and win dialog', async env => {
   const p = await env.player('p').tab(); await p.solo('castle'); const run = 'timerStart >= 0', won = "document.getElementById('winModal').classList.contains('show')";
   eq(await p.ev(run), false, 'not before an edit'); await p.ev('T.digit(), 0'); eq(await p.ev(run), true, 'a digit starts it'); await p.ev('showMenu(), 0'); eq(await p.ev(run), false, 'the menu stops it'); await p.ev('hideMenu(), 0');
@@ -466,7 +466,7 @@ journey('drawing: hover frames on the largest canvas', async env => {
   const r = await p.ev(`(async () => { const run = async () => { const t = []; for (let k = 0; k < 40; k++) { players[0].lastInput = 'mouse'; players[0].hoverCell = 5000 + k * 7; const s = performance.now(); draw(s); ctx.getImageData(0, 0, 1, 1); t.push(performance.now() - s); await T.sleep(0); } t.sort((a, b) => a - b); return { mid: +t[20].toFixed(1), slow: +t[37].toFixed(1) }; };
     const cached = await run(), real = paneLayers; paneLayers = () => null; const full = await run(); paneLayers = real; return { cached, full }; })()`);
   env.note = 'hover median ' + r.cached.mid + ' ms (95%: ' + r.cached.slow + '), full repaint ' + r.full.mid + ' ms (' + r.full.slow + ')'; ok(r.cached.mid < r.full.mid * 0.6, 'cheaper than a repaint: ' + env.note);
-});
+}, { alone: true });
 
 // ---------- 11: input ----------
 journey('input: nothing reaches a covered board', async env => {
