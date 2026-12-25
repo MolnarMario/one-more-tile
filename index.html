@@ -5203,14 +5203,71 @@ function saveMs(raw){ const t = parseInt(raw, 10); return t >= 0 ? t : 0; }
 let locksOK = typeof navigator !== 'undefined' && !!(navigator.locks && navigator.locks.request);
 let lockChain = Promise.resolve();
 const lockWait = ms => new Promise(r => setTimeout(r, ms));
-// Run the synchronous `fn` while no other tab is inside the same name. Resolves to
-// fn's result, or { ok:false, why:'busy' } if the lock never came free.
+// A lock alone is not enough. Browsers hand it to the next tab at once, but pass
+// localStorage changes between tabs on another road, so that tab can still read what
+// was there BEFORE the last holder wrote. So every holder leaves a fresh mark in
+// localStorage as its last write, and records it in IndexedDB, whose transactions are
+// in order across tabs. The next holder looks up the mark there and waits until it
+// can see it: changes arrive in order, so everything written before it is there too.
+// Without IndexedDB, the holder keeps the lock a little longer instead.
+const SYNC_PREFIX = 'proverbs2-sync-';
+const SYNC_HOLD_MS = 150, SYNC_WAIT_MS = 1500;
+let syncDB = null;
+const within = (p, ms) => Promise.race([p, lockWait(ms).then(() => null)]);
+function openSyncDB(){
+  return syncDB || (syncDB = within(new Promise(res => {
+    try {
+      const rq = indexedDB.open('proverbs2-sync', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('marks');
+      rq.onsuccess = () => { const db = rq.result; db.onversionchange = db.onclose = () => { syncDB = null; try { db.close(); } catch (e) {} }; res(db); };
+      rq.onerror = rq.onblocked = () => res(null);
+    } catch (e) { res(null); }
+  }), 2000));
+}
+// resolves to { v } once the transaction is complete, or null if it failed
+async function syncMark(name, put){
+  const db = await openSyncDB();
+  if (!db) return null;
+  return within(new Promise(res => {
+    try {
+      const tx = db.transaction('marks', put === undefined ? 'readonly' : 'readwrite'), st = tx.objectStore('marks');
+      const rq = put === undefined ? st.get(name) : st.put(put, name);
+      tx.oncomplete = () => res({ v: rq.result });
+      tx.onerror = tx.onabort = () => res(null);
+    } catch (e) { syncDB = null; res(null); }
+  }), 1000);
+}
+// with the lock held: wait until this tab sees all that the last holder wrote
+async function seeLastWrites(name){
+  const m = await syncMark(name), want = m && m.v;
+  if (!want || lsGet(SYNC_PREFIX + name) === want) return;
+  let seen = null;
+  const arrived = new Promise(r => { seen = () => { if (lsGet(SYNC_PREFIX + name) === want) r(); }; });
+  addEventListener('storage', seen);
+  seen();                          // it may have come in between
+  await within(arrived, SYNC_WAIT_MS);
+  removeEventListener('storage', seen);
+}
+// …and before letting go: leave the mark the next holder will look for
+async function markWrites(name){
+  const mark = TAB_ID + '.' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  let left = false;
+  try { localStorage.setItem(SYNC_PREFIX + name, mark); left = lsGet(SYNC_PREFIX + name) === mark; } catch (e) {}
+  if (!(await syncMark(name, left ? mark : '')) || !left) await lockWait(SYNC_HOLD_MS);
+}
+// Run the synchronous `fn` while no other tab is inside the same name, on storage as
+// the last one left it. Resolves to fn's result, or { ok:false, why:'busy' } if the
+// lock never came free.
 async function withLock(name, fn){
   if (locksOK) {
     let ran = false;
     try {
       const opts = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? { signal: AbortSignal.timeout(8000) } : {};
-      return await navigator.locks.request('proverbs2:' + name, opts, () => { ran = true; return fn(); });
+      return await navigator.locks.request('proverbs2:' + name, opts, async () => {
+        await seeLastWrites(name);
+        ran = true;
+        try { return fn(); } finally { await markWrites(name); }
+      });
     } catch (e) {
       if (ran) throw e;
       if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) return { ok: false, why: 'busy' };
@@ -5229,11 +5286,12 @@ async function leaseLock(name, fn){
     let held = null;
     try { held = JSON.parse(lsGet(k) || 'null'); } catch (e) {}
     if (!held || !(held.until > Date.now()) || held.until > Date.now() + 10000) {
-      const mine = JSON.stringify({ tab: TAB_ID, n: tries, until: Date.now() + 3000 });
+      const mine = JSON.stringify({ tab: TAB_ID, n: tries, until: Date.now() + 8000 });
       try { localStorage.setItem(k, mine); } catch (e) { return fn(); }   // storage refuses writes: fn's own write will report it
       await lockWait(35);
       if (lsGet(k) === mine) {
-        try { return fn(); } finally { try { localStorage.removeItem(k); } catch (e) {} }
+        await seeLastWrites(name);
+        try { return fn(); } finally { await markWrites(name); try { localStorage.removeItem(k); } catch (e) {} }
       }
     }
     await lockWait(25 + Math.random() * 25);

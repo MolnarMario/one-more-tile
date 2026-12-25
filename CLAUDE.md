@@ -299,6 +299,10 @@ progress, _pct, _hdr}`.
   - **`commitBoard()` runs under a Web Lock** shared by all tabs (a storage lease where there are
     none), and only if storage still holds what this board was read from (`base`). Otherwise it is a
     conflict: both versions are kept and the player chooses (`resolveConflict`).
+  - ⚠ **A lock does not make `localStorage` fresh**: browsers can grant it before the last holder's
+    writes are visible in the next tab. `withLock()` therefore ends with a mark (`markWrites`, recorded
+    in IndexedDB `proverbs2-sync`) and starts by waiting until that mark can be seen (`seeLastWrites`).
+    Never take a `navigator.locks` lock around storage without it.
   - `putSlot()` writes a whole record, reads it back, and restores the old one if any part fails.
     `flushSave()` waits for the outcome; `scheduleSave()` debounces onto it (400 ms). A failure shows
     `#saveNote`, and anything that would replace the board stops and asks (`#saveModal`).

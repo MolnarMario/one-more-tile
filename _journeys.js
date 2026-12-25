@@ -32,7 +32,7 @@ window.T = {
     owners: Array.from({ length: N }, (_, i) => cellOwner[i] || '-').join(), pic: Array.from(picTier.subarray(0, PICROSS.length)).join(''),
     done: regionDone.map(Number).join(''), time: timerTotal(), wrong: [...wrong].sort((a, b) => a - b).join() }; },
   // everything stored for this player, minus locks, journals and caches
-  store(){ const o = {}; for (const k of lsKeys('proverbs2-')) if (!/^proverbs2-(lock-|pending-)/.test(k)) o[k] = lsGet(k); return o; },
+  store(){ const o = {}; for (const k of lsKeys('proverbs2-')) if (!/^proverbs2-(lock-|pending-|sync-)/.test(k)) o[k] = lsGet(k); return o; },
   slot(map, seed){ return readSlot(saveKeyFor(map, seed === undefined ? mapDef(map).seed : seed)); },
   free(n, skip){ const a = []; for (let i = 0, s = skip || 0; i < N && a.length < n; i++) if (zoneOf[i] < 0 && picrossOf[i] < 0 && !state[i] && cellOpen(i) && s-- <= 0) a.push(i); return a; },
   right(i){ return sol[i] ? 1 : 2; },

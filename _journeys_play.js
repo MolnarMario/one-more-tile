@@ -181,6 +181,17 @@ journey('save: the other tab’s version, half way through something else', asyn
   ok((await b.settle()).ok, 'with nothing left to settle'); eq((await b.ev("T.slot('zenitsu', 12345)")).state, A, 'which is what is stored');
   ok(await b.ev("listKept('zenitsu').some(k => unpackRec(k.rec).state === " + JSON.stringify(B) + ')'), 'the other was kept');
 });
+journey('save: a lock shows the last tab’s writes', async env => {
+  // each tab adds one, over and over, under the game’s own lock. A lost addition is
+  // a save that would have been written over another tab’s without anyone noticing.
+  const pl = env.player('player'), tabs = [await pl.tab(), await pl.tab(), await pl.tab()], notes = [];
+  for (const [how, prep, n] of [['locks', '0', 120], ['no IndexedDB', 'syncDB = Promise.resolve(null), 0', 12], ['no Web Locks', 'syncDB = null, locksOK = false, 0', 8]]) {
+    const key = JSON.stringify('race ' + how), t = Date.now(); for (const p of tabs) await p.ev(prep);
+    const refused = await Promise.all(tabs.map(p => p.ev(`(async () => { let bad = 0; for (let k = 0; k < ${n}; k++) { const r = await withLock(${key}, () => { localStorage.setItem(${key}, +(localStorage.getItem(${key}) || 0) + 1); return { ok: true }; }); if (!r.ok) bad++; } return bad; })()`)));
+    await wait(300); eq([refused, await tabs[0].ev(`+localStorage.getItem(${key})`)], [[0, 0, 0], 3 * n], how); notes.push(how + ' ' + Math.round((Date.now() - t) / 3 / n) + ' ms');
+  }
+  env.note = notes.join(', ');
+});
 journey('save: a failed or overtaken load', async env => {
   const p = await settled(env, 'player'), was = await p.dump();
   await p.ev("window.__src = mapDef('castle').src; mapDef('castle').src = 'data:image/png;base64,AAAA'");
