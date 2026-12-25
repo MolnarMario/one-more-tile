@@ -273,20 +273,33 @@ function scheduleSave(){
   saveTimer = setTimeout(flushSave, 400);
 }
 
+// Does a record of the right size hold anything loadSave() would have to skip?
+function slotUnread(slot){
+  if (slot.state !== null && /[^012]/.test(slot.state)) return true;
+  if (!slot.zones) return false;
+  let ze = null;
+  try { ze = JSON.parse(slot.zones); } catch (e) {}
+  if (!Array.isArray(ze)) return true;
+  const fits = (e, n) => Array.isArray(e) && (!e.length || (e.length === n * n && e.every(v => Number.isInteger(v) && v >= 0 && v <= n)));
+  return ze.some((e, k) => k < ZONES.length ? e !== null && !fits(e, ZONES[k].n) : Array.isArray(e) && e.some(Boolean));
+}
 // Restore a canvas's stored progress onto the freshly built board, and remember
 // exactly what was read: a later save is allowed only over that.
 function loadSave(){
   const b = BOARD, slot = readSlot(b.key);
   b.base = slot; b.time = saveMs(slot.time);
   timerBase = b.time; timerStart = -1; timerShown = '';
-  if (slot.state !== null && slot.state.length !== N) {
-    // not a record of this board. It must not be overwritten by the next stitch,
-    // so it is set aside first; if even that fails, this board is not saved.
+  const alien = slot.state !== null && slot.state.length !== N;   // not a record of this board
+  if (alien || slotUnread(slot)) {
+    // What cannot be shown must not be overwritten by the next stitch, so the whole
+    // record is set aside first; if even that fails, this board is not saved.
     if (!keepCopy(b.map, b.seed, slot, 'A save this version could not read').ok) {
       b.owner = 'none';
       coopNote('The saved progress for this canvas could not be read, so it has been left untouched and nothing new will be saved over it.', null, null);
+      return;
     }
-    return;
+    coopNote('Part of the saved progress for this canvas could not be read. The original is safe: see Save or share → Earlier versions.', null, null);
+    if (alien) return;
   }
   const s = slot.state;
   if (s) for (let i = 0; i < N; i++) {
@@ -471,11 +484,12 @@ async function resolveConflict(mine){
     if (mine) { b.base = cur; return commitBoard(b); }
     b.saved = b.edits;
     return { ok: true };
-  });
+  }).catch(error => ({ ok: false, why: 'write', error }));
   if (!r.ok) { toast('Could not keep a copy of the other version, so nothing was changed. Save this one to a file first.', true); return; }
   dropJournal(b); clearSaveTrouble(b); closeSaveTrouble(); saveRetry = null;
-  if (next) { next(); return; }
-  if (!mine) openBoard({ map: b.map, seed: b.seed, flush: false, quick: true });
+  // show the version that won before going on with whatever the conflict interrupted
+  if (!mine && !(await openBoard({ map: b.map, seed: b.seed, flush: false, quick: true }))) return;
+  if (next) next();
 }
 document.getElementById('saveNote').onclick = () => askSaveTrouble(BOARD && BOARD.trouble, null);
 document.getElementById('btnSaveRetry').onclick = retrySave;

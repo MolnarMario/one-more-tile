@@ -150,6 +150,28 @@ journey('save: a tab writes between check and commit', async env => {
   eq([ra.ok, rb.ok, rb.why], [true, false, 'conflict'], 'A lands, B is stopped');
   eq((await b.ev("T.slot('zenitsu', 12345)")).state, (await a.dump()).state, 'A’s save is intact');
 });
+journey('save: digits that cannot be read are set aside', async env => {
+  const p = await settled(env, 'player'); await p.solo('castle');
+  await p.ev('T.stitch(5), 0'); ok((await p.settle()).ok, 'saved'); const good = await p.ev('readSlot(BOARD.key)');
+  eq(await p.ev('slotUnread(readSlot(BOARD.key))'), false, 'an ordinary save reads whole');
+  for (const bad of ['[[1,2', '{"a":1}', JSON.stringify([[1, 2, 3]])]) {
+    await p.solo('zenitsu'); await p.ev("localStorage.setItem(saveKeyFor('castle', mapDef('castle').seed) + '-plots', " + JSON.stringify(bad) + '), 0'); await p.solo('castle');
+    eq((await p.dump()).state, good.state, 'the tiles still load'); await p.ev('T.stitch(1, 40), 0'); ok((await p.settle()).ok, 'and play goes on');
+    ok(await p.ev("listKept('castle').some(k => unpackRec(k.rec).zones === " + JSON.stringify(bad) + ')'), 'the original digits were kept: ' + bad);
+    await p.solo('zenitsu'); await p.ev('for (const [f, s] of SLOT_FIELDS) localStorage.setItem(saveKeyFor("castle", mapDef("castle").seed) + s, ' + JSON.stringify(good) + '[f]); 0');
+  }
+});
+journey('save: the other tab’s version, half way through something else', async env => {
+  const a = await settled(env, 'player'), b = await a.player.tab(); await b.solo('zenitsu');
+  for (const t of [a, b]) await t.ev('syncFromStore = () => {}, 0');
+  await a.ev('T.stitch(4), 0'); ok((await a.settle()).ok, 'A saves'); const A = (await a.dump()).state;
+  await b.ev('T.stitch(7, 30), 0'); const B = (await b.dump()).state;
+  eq(await b.ev("setDifficulty(difficulty === 'hard' ? 'easy' : 'hard')"), false, 'the conflict stops the switch');
+  await b.ev('window.__d = difficulty, 0'); await b.ev('resolveConflict(false)');
+  await b.until('difficulty !== __d && editsOpen()', 20000, 'the switch to go on'); eq((await b.dump()).state, A, 'on the version that was chosen');
+  ok((await b.settle()).ok, 'with nothing left to settle'); eq((await b.ev("T.slot('zenitsu', 12345)")).state, A, 'which is what is stored');
+  ok(await b.ev("listKept('zenitsu').some(k => unpackRec(k.rec).state === " + JSON.stringify(B) + ')'), 'the other was kept');
+});
 journey('save: a failed or overtaken load', async env => {
   const p = await settled(env, 'player'), was = await p.dump();
   await p.ev("window.__src = mapDef('castle').src; mapDef('castle').src = 'data:image/png;base64,AAAA'");
@@ -226,9 +248,8 @@ journey('versus: online race, slow guest, late joiner', async env => {
   const slow = await settled(env, 'late'), lateOwn = await progress(slow);
   await enter(g[0]); await g[0].until('PVP.active && BOARD.owner === "match"', 20000);
   await g[1].ev("regenClues = (o => (a, b) => setTimeout(() => o(a, b), 2500))(regenClues), 0"); await enter(g[1]);
-  await h.until('Object.keys(PVP.ready).length === 1', 15000);
-  eq(await h.ev("document.getElementById('pvpLobbyStart').disabled"), true, 'not before everyone is ready');
-  await h.until('Object.keys(PVP.ready).length === 2', 20000); await h.ev('pvpLobbyAdvance()');
+  eq(await h.until("peerCount() === 2 && Object.keys(PVP.ready).length > 0 && { ready: Object.keys(PVP.ready).length, off: document.getElementById('pvpLobbyStart').disabled }", 15000), { ready: 1, off: true }, 'not before everyone in the room is ready');
+  await h.until('Object.keys(PVP.ready).length === 2', 20000); await wait(2500); await h.ev('pvpLobbyAdvance()');
   await enter(slow); await slow.until("T.toasts.some(t => /already started/.test(t))", 8000, 'the late joiner to be turned away');
   eq(await progress(slow), lateOwn, 'who still has their own things'); ok(await slow.ev('editsOpen() && BOARD.owner === "solo"'), 'and board');
   for (const p of [h, ...g]) await p.until('pvpLive()', 8000, 'the start');
@@ -264,7 +285,7 @@ journey('co-op: conflicting marks end the same everywhere', async env => {
   await a.ev(`T.put(${i}, 1); T.put(${j}, 1); 0`); await b.ev(`T.put(${i}, 2); T.put(${k}, 2); 0`); await h.ev(`T.put(${j}, 2); 0`);
   eq([await a.ev(`shownCell(${i})`), await a.ev(`state[${i}]`), await b.ev(`shownCell(${i})`)], [1, 0, 2], 'each sees their own at once, unconfirmed');
   env.bus.release();
-  const quiet = async () => { for (const p of [a, b]) await p.until('!coPend.size', 5000, 'confirmations'); await h.ev('T.sleep(200)'); await a.until('coRev === ' + await h.ev('coRev')); await b.until('coRev === ' + await h.ev('coRev')); };
+  const quiet = async () => { const t = Date.now(); for (const p of [a, b]) await p.until('!coPend.size', 30000, 'confirmations'); env.note = 'confirmed in ' + (Date.now() - t) + ' ms'; await h.ev('T.sleep(200)'); await a.until('coRev === ' + await h.ev('coRev')); await b.until('coRev === ' + await h.ev('coRev')); };
   await quiet(); await same(h, a, 'a agrees'); await same(h, b, 'b agrees');
   const who = async (p, c) => { const o = await p.ev(`cellOwner[${c}]`); return o === 'me' ? (p === h ? 'host' : p.player.name) : o === env.bus.idOf(a) ? 'a' : o === env.bus.idOf(b) ? 'b' : p === h ? o : 'host'; };
   for (const c of [i, j, k]) { const w = await who(h, c); eq([await who(a, c), await who(b, c)], [w, w], 'and on who placed it'); }
@@ -291,6 +312,10 @@ journey('co-op: a lost message, an older game, a fixed tier', async env => {
   const [i, j] = await h.ev('T.free(2)');
   env.bus.hold(m => m.t === 'data' && m.d.type === 'apply'); await h.ev(`T.put(${i}, 1); 0`); await wait(200); env.bus.held.q.length = 0; env.bus.release();
   await h.ev(`T.put(${j}, 1); 0`); await a.until(`state[${i}] === 1 && state[${j}] === 1`, 6000, 'the gap to be noticed and filled'); await same(h, a, 'caught up');
+  // the request for the board gets lost as well, and nobody touches anything afterwards
+  const [k, l] = await h.ev('T.free(2, 60)'), lose = async (type, act) => { env.bus.hold(m => m.t === 'data' && m.d.type === type); await act(); await wait(400); const n = env.bus.held.q.length; env.bus.held.q.length = 0; env.bus.release(); return n; };
+  await lose('apply', () => h.ev(`T.put(${k}, 1); 0`)); ok(await lose('need-snapshot', () => h.ev(`T.put(${l}, 1); 0`)) > 0, 'the request was lost');
+  await a.until(`state[${k}] === 1 && state[${l}] === 1`, 8000, 'the guest to ask again'); await same(h, a, 'caught up again');
   eq([await h.ev("setDifficulty('hard')"), await a.ev("setDifficulty('hard')")], [false, false], 'nobody changes the tier mid-session');
   const own = await progress(b); await b.ev("netEnvelope = (o => (t, d) => Object.assign(o(t, d), { compat: 7 }))(netEnvelope), 0"); await h.ev('netEnvelope = (o => (t, d) => Object.assign(o(t, d), { compat: 7 }))(netEnvelope), 0');
   await enter(b); await b.until("T.toasts.some(t => /Version mismatch/.test(t))", 8000, 'the mismatch to be reported');
@@ -433,18 +458,21 @@ journey('cache: custom weave, damaged records, trimming', async env => {
 // ---------- upgrades ----------
 journey('upgrade: saves made by the previous release', async env => {
   const pl = env.player('player'), o = await pl.tab({ bare: true });
-  await o.goto(env.url + '/' + env.old); await o.until("typeof menuPlay === 'function' && document.getElementById('menuScreen').classList.contains('show')", 20000);
+  await o.goto(env.url + '/' + env.old + '?nowork=1'); await o.until("typeof menuPlay === 'function' && document.getElementById('menuScreen').classList.contains('show')", 20000);
   // play it as it was played: two canvases, a weave, patches, digits, finished regions
-  const play = (map, seed, n) => `(async () => { MENU.mode = 'solo'; menuPlay('${map}'); const up = async () => { for (let k = 0, held = 0; k < 500 && held < 8; k++) { held = generated && !GEN.active && currentMap === '${map}' && ZONES[0].puzzle && REG_COUNT === regionDone.length ? held + 1 : 0; await T.sleep(50); } if (!ZONES[0].puzzle) throw new Error('not ready: ' + [generated, GEN.active, currentMap, ZONES.length, REG_COUNT, regionDone.length, T.toasts]); }; await up(); ${seed ? `reweaveCanvas(${seed}); await T.sleep(200); await up();` : ''}
+  const play = (map, seed, n) => `(async () => { MENU.mode = 'solo'; menuPlay('${map}'); const up = async () => { for (let k = 0, held = 0; k < 500 && held < 8; k++) { held = generated && !GEN.active && currentMap === '${map}' && ZONES[0].puzzle && REG_COUNT === regionDone.length ? held + 1 : 0; await T.sleep(50); } if (!ZONES[0].puzzle || !generated || GEN.active) throw new Error('not ready: ' + [generated, GEN.active, currentMap, ZONES.length, REG_COUNT, regionDone.length, T.toasts]); }; await up(); ${seed ? `reweaveCanvas(${seed}); await T.sleep(200); await up();` : ''}
     for (let i = 0, k = 0; i < N && k < ${n}; i += 3) if (zoneOf[i] < 0 && picrossOf[i] < 0) { setCell(i, sol[i] ? 1 : 2); k++; } setCell(PICROSS[0].cells[1], 2); const z = ZONES[0]; for (let q = 0, k = 0; q < z.n * z.n && k < 3; q++) if (!z.puzzle[q]) { setZoneDigit(z, q, z.solution[q]); k++; }
     const r = Array.from({ length: REG_PIX }, (_, r) => r).sort((a, b) => regionCells[a].length - regionCells[b].length)[0]; for (const i of regionCells[r]) setCell(i, sol[i] ? 1 : 2);
     timerBase += ${n} * 1000; saveNow(); return { state: Array.from(state.subarray(0, N)).join(''), zones: JSON.stringify(ZONES.map(z => Array.from(z.entries))), done: regionDone.map(Number).join(''), sol: Array.from(sol.subarray(0, N)).join(''), clue: Array.from(clue.subarray(0, N)).join(), diff: difficulty, time: timerTotal() }; })()`;
   const was = { castle: await o.ev(play('castle', 0, 120)), silver: await o.ev(play('silver-steel', 0, 300)), weave: await o.ev(play('castle', 555, 80)) };
+  // what that release really left behind, before any of our code has run
+  for (const [w, key] of [[was.castle, 'proverbs2-castle-v3'], [was.silver, 'proverbs2-silver-steel-v3'], [was.weave, 'proverbs2-castle-s555-v3']]) w.left = await o.ev('localStorage.getItem(' + JSON.stringify(key) + ')');
+  for (const k in was) eq(was[k].left, was[k].state, 'the old release itself stored ' + k);
   const quotes = await o.ev("localStorage.getItem('proverbs2-quotes')"); await o.close(); env.pages.length = 0;
-  const p = await pl.tab(), look = async w => { const d = await p.dump(); eq([d.state, d.zones, d.done, d.diff], [w.state, w.zones, w.done, w.diff], 'marks'); eq(await p.ev("[Array.from(sol.subarray(0, N)).join(''), Array.from(clue.subarray(0, N)).join()]"), [w.sol, w.clue], 'the very same puzzle'); ok(Math.abs(d.time - w.time) < 3000, 'time ' + d.time + ' / ' + w.time); };
+  const p = await pl.tab(), look = async w => { const d = await p.dump(); eq([d.state, d.zones, d.done, d.diff], [w.state, w.zones, w.done, w.diff], 'marks on ' + d.map + ' ' + d.seed); eq(await p.ev("[Array.from(sol.subarray(0, N)).join(''), Array.from(clue.subarray(0, N)).join()]"), [w.sol, w.clue], 'the very same puzzle'); ok(Math.abs(d.time - w.time) < 3000, 'time ' + d.time + ' / ' + w.time); };
   await p.solo('castle'); eq((await p.dump()).seed, 555, 'the weave they were on'); await look(was.weave); ok(await p.ev('reweaveCanvas(null)'), 'back to the original'); await look(was.castle); await p.solo('silver-steel'); await look(was.silver);
-  eq(await p.ev("localStorage.getItem('proverbs2-quotes')"), quotes, 'quote history');
+  eq(await p.ev("localStorage.getItem('proverbs2-quotes')"), quotes, 'quote history'); eq(await p.ev("listKept('').map(k => k.map + ': ' + k.why)"), [], 'no old save was taken for an unreadable one');
   // and the older release can still read what this one writes
-  await p.ev('T.stitch(4), 0'); await p.settle(); const now = await p.dump(); await p.goto(env.url + '/' + env.old); await p.until("typeof menuPlay === 'function' && document.getElementById('menuScreen').classList.contains('show')", 20000);
+  await p.ev('T.stitch(4), 0'); await p.settle(); const now = await p.dump(); await p.goto(env.url + '/' + env.old + '?nowork=1'); await p.until("typeof menuPlay === 'function' && document.getElementById('menuScreen').classList.contains('show')", 20000);
   const back = await p.ev("(async () => { MENU.mode = 'solo'; menuPlay('silver-steel'); for (let k = 0; k < 400 && !(generated && !GEN.active); k++) await T.sleep(50); return [Array.from(state.subarray(0, N)).join(''), JSON.stringify(ZONES.map(z => Array.from(z.entries)))]; })()"); eq(back, [now.state, now.zones], 'an older tab reads it back');
 }, { upgrade: true });

@@ -25,6 +25,8 @@ let lastPresenceAt = 0, lastPresenceKey = '';
 let coRev = 0;              // host: last revision handed out · guest: last one applied
 let coWaiting = [];         // guest: confirmed edits that arrived while the board was building
 let coAsked = 0;            // guest: when we last asked for a snapshot
+let coBehind = false;       // guest: we missed something, and the board that makes up for it is not here yet
+let coRetry = null;         // guest: timer that asks again
 let coOp = 0;               // guest: number of the last thing we asked the host to do
 let coStroke = 0;           // guest: groups the tiles of one drag into one undo step
 const coPend = new Map();   // guest preview: cell index or 'z:p' -> { op, v }
@@ -138,7 +140,13 @@ function applyConfirmed(m){
   if (by === 'me' && m.op) settlePreview(m.op);
   commitEdits(cells, digits, by, null);
 }
+// We are behind. Ask for the whole board, and go on asking until it comes: the
+// request can be lost, or refused for following another too closely, and there may
+// be no further edit to remind us.
 function askSnapshot(){
+  coBehind = true;
+  clearTimeout(coRetry);
+  coRetry = setTimeout(() => { if (coBehind && guestLive() && !switching) askSnapshot(); }, 1600);
   if (Date.now() - coAsked < 1500) return;
   coAsked = Date.now();
   netSendTo(hostPid, 'need-snapshot', { rev: coRev });
@@ -194,7 +202,7 @@ async function takeSnapshot(d){
     return;
   }
   const fresh = !online;
-  online = true; coRev = d.rev | 0; coAsked = 0;
+  online = true; coRev = d.rev | 0; coAsked = 0; coBehind = false;
   settlePreview(d.done | 0, true);
   const held = coWaiting; coWaiting = [];
   for (const m of held) applyConfirmed(m);
@@ -322,6 +330,7 @@ async function startNet(impl, role, roomId, onReady, onErr){
     coopPeers[pid] = { cell: -1, view: null, seq: -1, op: 0 };  // reserve the slot; fills in with presence
     netSendTo(pid, 'hello', { app: APP_VERSION });
     online = true; setOnlineUI(); needsDraw = true;
+    if (PVP.active) pvpLobbyRefresh();   // someone new to wait for
   });
   impl.on('message', (m, from) => { if (mine()) onNetMessage(m, from); });
   impl.on('close', pid => { if (mine()) handlePeerGone('Connection closed.', pid); });
@@ -346,7 +355,7 @@ function dropNet(){
   net = null;
   if (old) { try { old.send(netEnvelope('bye', {})); } catch (e) {} try { old.close(); } catch (e) {} }
   online = false; onlineRole = null; coopPeers = {}; hostPid = null; watchPartner = false;
-  coRev = 0; coWaiting = []; coAsked = 0; coOp = 0; coPend.clear();
+  coRev = 0; coWaiting = []; coAsked = 0; coBehind = false; coOp = 0; coPend.clear();
   for (const k in peerStacks) delete peerStacks[k];
   nextPeerNum = 2; peerNums = {}; mistakeFlagged.clear(); clearCoopNotes();
   clearUndo();

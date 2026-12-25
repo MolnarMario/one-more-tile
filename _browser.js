@@ -43,10 +43,18 @@ async function launch(o){
   // elsewhere) and remove the throwaway profile. Windows can hold the files of a
   // killed browser for half a minute, so if it is still busy a small detached
   // process takes over the removal of that one folder and nobody waits for it.
+  // It is asked to quit first, and killed only if it does not: killed browsers can stay
+  // behind on Windows as half-dead processes that keep their memory for many minutes.
+  // One that has hung up on us is on its way out; Windows may need half a minute more.
   const close = async () => {
+    let leaving = false;
+    if (ws && ws.readyState === 1 && ch.exitCode === null) {
+      const hungUp = new Promise(r => ws.addEventListener('close', () => r(true)));
+      try { ws.send(JSON.stringify({ id: ++id, method: 'Browser.close' })); leaving = !!(await Promise.race([hungUp, wait(5000)])); } catch (e) {}
+    }
     try { if (ws) ws.close(); } catch (e) {}
     for (const p of pend.values()) p.rej(new Error('browser closed'));
-    if (ch.exitCode === null && ch.signalCode === null){
+    if (!leaving && ch.exitCode === null && ch.signalCode === null){
       if (win){ try { execFileSync('taskkill', ['/pid', String(ch.pid), '/T', '/F'], { stdio: 'ignore' }); } catch (e) {} }
       else { try { process.kill(-ch.pid, 'SIGKILL'); } catch (e) { try { ch.kill('SIGKILL'); } catch (e2) {} } }
       await Promise.race([exited, wait(1500)]);

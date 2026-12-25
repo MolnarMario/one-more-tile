@@ -5429,20 +5429,33 @@ function scheduleSave(){
   saveTimer = setTimeout(flushSave, 400);
 }
 
+// Does a record of the right size hold anything loadSave() would have to skip?
+function slotUnread(slot){
+  if (slot.state !== null && /[^012]/.test(slot.state)) return true;
+  if (!slot.zones) return false;
+  let ze = null;
+  try { ze = JSON.parse(slot.zones); } catch (e) {}
+  if (!Array.isArray(ze)) return true;
+  const fits = (e, n) => Array.isArray(e) && (!e.length || (e.length === n * n && e.every(v => Number.isInteger(v) && v >= 0 && v <= n)));
+  return ze.some((e, k) => k < ZONES.length ? e !== null && !fits(e, ZONES[k].n) : Array.isArray(e) && e.some(Boolean));
+}
 // Restore a canvas's stored progress onto the freshly built board, and remember
 // exactly what was read: a later save is allowed only over that.
 function loadSave(){
   const b = BOARD, slot = readSlot(b.key);
   b.base = slot; b.time = saveMs(slot.time);
   timerBase = b.time; timerStart = -1; timerShown = '';
-  if (slot.state !== null && slot.state.length !== N) {
-    // not a record of this board. It must not be overwritten by the next stitch,
-    // so it is set aside first; if even that fails, this board is not saved.
+  const alien = slot.state !== null && slot.state.length !== N;   // not a record of this board
+  if (alien || slotUnread(slot)) {
+    // What cannot be shown must not be overwritten by the next stitch, so the whole
+    // record is set aside first; if even that fails, this board is not saved.
     if (!keepCopy(b.map, b.seed, slot, 'A save this version could not read').ok) {
       b.owner = 'none';
       coopNote('The saved progress for this canvas could not be read, so it has been left untouched and nothing new will be saved over it.', null, null);
+      return;
     }
-    return;
+    coopNote('Part of the saved progress for this canvas could not be read. The original is safe: see Save or share → Earlier versions.', null, null);
+    if (alien) return;
   }
   const s = slot.state;
   if (s) for (let i = 0; i < N; i++) {
@@ -5627,11 +5640,12 @@ async function resolveConflict(mine){
     if (mine) { b.base = cur; return commitBoard(b); }
     b.saved = b.edits;
     return { ok: true };
-  });
+  }).catch(error => ({ ok: false, why: 'write', error }));
   if (!r.ok) { toast('Could not keep a copy of the other version, so nothing was changed. Save this one to a file first.', true); return; }
   dropJournal(b); clearSaveTrouble(b); closeSaveTrouble(); saveRetry = null;
-  if (next) { next(); return; }
-  if (!mine) openBoard({ map: b.map, seed: b.seed, flush: false, quick: true });
+  // show the version that won before going on with whatever the conflict interrupted
+  if (!mine && !(await openBoard({ map: b.map, seed: b.seed, flush: false, quick: true }))) return;
+  if (next) next();
 }
 document.getElementById('saveNote').onclick = () => askSaveTrouble(BOARD && BOARD.trouble, null);
 document.getElementById('btnSaveRetry').onclick = retrySave;
@@ -6402,7 +6416,12 @@ async function pvpGuestSetup(d){
   if (!ok) { if (!document.getElementById('saveModal').classList.contains('show') && !switching) quit(); return; }
   online = true;
   pvpBestRtt = Infinity;
-  for (let k = 0; k < 6; k++) pvpAfter(k * 120, () => netSendTo(hostPid, 'pvp-ping', { matchId: PVP.matchId, t: performance.now() }));
+  const ping = () => netSendTo(hostPid, 'pvp-ping', { matchId: PVP.matchId, t: performance.now() });
+  for (let k = 0; k < 6; k++) pvpAfter(k * 120, ping);
+  // this device has just built a board and may still be catching its breath: keep
+  // measuring until the start, so that one calm round trip is enough
+  const again = () => pvpAfter(1000, () => { if (PVP.phase === 'lobby') { ping(); again(); } });
+  again();
   document.getElementById('onlineModal').classList.remove('show');   // the join panel has done its job
   setOnlineUI();
   pvpAfter(300, () => netSendTo(hostPid, 'pvp-ready', { matchId: PVP.matchId }));
@@ -7458,6 +7477,8 @@ let lastPresenceAt = 0, lastPresenceKey = '';
 let coRev = 0;              // host: last revision handed out · guest: last one applied
 let coWaiting = [];         // guest: confirmed edits that arrived while the board was building
 let coAsked = 0;            // guest: when we last asked for a snapshot
+let coBehind = false;       // guest: we missed something, and the board that makes up for it is not here yet
+let coRetry = null;         // guest: timer that asks again
 let coOp = 0;               // guest: number of the last thing we asked the host to do
 let coStroke = 0;           // guest: groups the tiles of one drag into one undo step
 const coPend = new Map();   // guest preview: cell index or 'z:p' -> { op, v }
@@ -7571,7 +7592,13 @@ function applyConfirmed(m){
   if (by === 'me' && m.op) settlePreview(m.op);
   commitEdits(cells, digits, by, null);
 }
+// We are behind. Ask for the whole board, and go on asking until it comes: the
+// request can be lost, or refused for following another too closely, and there may
+// be no further edit to remind us.
 function askSnapshot(){
+  coBehind = true;
+  clearTimeout(coRetry);
+  coRetry = setTimeout(() => { if (coBehind && guestLive() && !switching) askSnapshot(); }, 1600);
   if (Date.now() - coAsked < 1500) return;
   coAsked = Date.now();
   netSendTo(hostPid, 'need-snapshot', { rev: coRev });
@@ -7627,7 +7654,7 @@ async function takeSnapshot(d){
     return;
   }
   const fresh = !online;
-  online = true; coRev = d.rev | 0; coAsked = 0;
+  online = true; coRev = d.rev | 0; coAsked = 0; coBehind = false;
   settlePreview(d.done | 0, true);
   const held = coWaiting; coWaiting = [];
   for (const m of held) applyConfirmed(m);
@@ -7755,6 +7782,7 @@ async function startNet(impl, role, roomId, onReady, onErr){
     coopPeers[pid] = { cell: -1, view: null, seq: -1, op: 0 };  // reserve the slot; fills in with presence
     netSendTo(pid, 'hello', { app: APP_VERSION });
     online = true; setOnlineUI(); needsDraw = true;
+    if (PVP.active) pvpLobbyRefresh();   // someone new to wait for
   });
   impl.on('message', (m, from) => { if (mine()) onNetMessage(m, from); });
   impl.on('close', pid => { if (mine()) handlePeerGone('Connection closed.', pid); });
@@ -7779,7 +7807,7 @@ function dropNet(){
   net = null;
   if (old) { try { old.send(netEnvelope('bye', {})); } catch (e) {} try { old.close(); } catch (e) {} }
   online = false; onlineRole = null; coopPeers = {}; hostPid = null; watchPartner = false;
-  coRev = 0; coWaiting = []; coAsked = 0; coOp = 0; coPend.clear();
+  coRev = 0; coWaiting = []; coAsked = 0; coBehind = false; coOp = 0; coPend.clear();
   for (const k in peerStacks) delete peerStacks[k];
   nextPeerNum = 2; peerNums = {}; mistakeFlagged.clear(); clearCoopNotes();
   clearUndo();

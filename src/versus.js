@@ -632,7 +632,12 @@ async function pvpGuestSetup(d){
   if (!ok) { if (!document.getElementById('saveModal').classList.contains('show') && !switching) quit(); return; }
   online = true;
   pvpBestRtt = Infinity;
-  for (let k = 0; k < 6; k++) pvpAfter(k * 120, () => netSendTo(hostPid, 'pvp-ping', { matchId: PVP.matchId, t: performance.now() }));
+  const ping = () => netSendTo(hostPid, 'pvp-ping', { matchId: PVP.matchId, t: performance.now() });
+  for (let k = 0; k < 6; k++) pvpAfter(k * 120, ping);
+  // this device has just built a board and may still be catching its breath: keep
+  // measuring until the start, so that one calm round trip is enough
+  const again = () => pvpAfter(1000, () => { if (PVP.phase === 'lobby') { ping(); again(); } });
+  again();
   document.getElementById('onlineModal').classList.remove('show');   // the join panel has done its job
   setOnlineUI();
   pvpAfter(300, () => netSendTo(hostPid, 'pvp-ready', { matchId: PVP.matchId }));
