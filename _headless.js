@@ -196,6 +196,7 @@ async function main(mode, ids, opts){
       await Promise.all(Array.from({ length: jobs }, async () => {
         while (next < ids.length){
           const id = ids[next++];
+          if (o.all && !PIN && lockedIds().includes(id)) { results.push({ id, pass: true, skipped: true, ms: 0, notes: [] }); log(('[' + id + ']').padEnd(18) + 'skipped — private map: set LOCK_PIN to include it'); continue; }
           try { results.push(await runHook(mode, id, ctx)); }
           catch (e) { results.push({ id, pass: false, ms: 0, notes: [e.message] }); }
           const r = results[results.length - 1];
@@ -235,9 +236,10 @@ if (require.main === module){
     process.exit(2);
   }
   const all = mapIds();
-  let ids = !pos[1] || pos[1] === 'all' || pos[1] === '1' ? (mode === 'smoke' ? null : all) : pos[1].split(',').map(s => s.trim()).filter(Boolean);
+  const every = !pos[1] || pos[1] === 'all' || pos[1] === '1';
+  let ids = every ? (mode === 'smoke' ? null : all) : pos[1].split(',').map(s => s.trim()).filter(Boolean);
   const unknown = (ids || []).filter(id => !all.includes(id));
   if (unknown.length){ console.error('! not in MAPS: ' + unknown.join(', ')); process.exit(2); }
-  main(mode, ids, { jobs: +opt('jobs') || 0, sink: opt('sink'), chrome: opt('chrome'), timeoutMin: +opt('timeout') || 0 })
+  main(mode, ids, { all: every, jobs: +opt('jobs') || 0, sink: opt('sink'), chrome: opt('chrome'), timeoutMin: +opt('timeout') || 0 })
     .then(r => process.exit(r.ok ? 0 : 1), e => { console.error('! ' + (e && e.stack || e)); process.exit(1); });
 }
