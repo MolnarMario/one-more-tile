@@ -68,6 +68,7 @@ document.addEventListener('DOMContentLoaded', () => {
     connect(to){ const c = this.conns[to] = conn(this.id, to); bus({ t: 'connect', from: this.id, to }); return c; }
     destroy(){ for (const k in this.conns) this.conns[k].close(); } };
   window.__busIn = m => { if (!me || me.id !== m.to) return;
+    if (m.t === 'nobody') { me.emit('error', Object.assign(new Error('Could not connect to peer ' + m.from), { type: 'peer-unavailable' })); return; }
     if (m.t === 'connect') { const c = me.conns[m.from] = conn(me.id, m.from); me.emit('connection', c); c.open = true; bus({ t: 'accept', from: me.id, to: m.from }); c.emit('open'); return; }
     const c = me.conns[m.from]; if (!c) return;
     if (m.t === 'accept') { c.open = true; c.emit('open'); }
@@ -116,7 +117,7 @@ class Bus {
   }
   pass(m){
     const to = this.at.get(m.to);
-    if (!to) return;
+    if (!to) { if (m.t === 'connect') this.pass({ t: 'nobody', from: m.to, to: m.from }); return; }
     const run = (this.chain.get(m.to) || Promise.resolve()).then(() => to.ev('window.__busIn && __busIn(' + JSON.stringify(m) + '), 0')).catch(() => {});
     this.chain.set(m.to, run);
   }

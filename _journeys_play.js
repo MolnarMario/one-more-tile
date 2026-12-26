@@ -362,6 +362,21 @@ journey('co-op: conflicting marks end the same everywhere', async env => {
   await Promise.all(all.map((p, n) => p.ev(`(async () => { let s = ${n + 1}; for (let q = 0; q < 60; q++) { s = s * 16807 % 2147483647; const c = 200 + s % 60; if (zoneOf[c] < 0) T.put(c, s % 3); if (q % 9 === 8) undo(players[0]); if (q % 25 === 24) clearErrors(); await T.sleep(5); } })()`)));
   await quiet(); await same(h, a, 'after a scramble, a'); await same(h, b, 'after a scramble, b');
 });
+journey('co-op: a guest who leaves is gone for everyone', async env => {
+  const h = await env.player('host').tab(), a = await env.player('a').tab(), b = await env.player('b').tab();
+  await h.solo('castle'); await host(h, 2); await join(a); await join(b); const id = env.bus.idOf(b);
+  await b.ev("netSend('cursor', { cell: 30, view: { x: 0, y: 0, s: 8 } }), 0"); await a.until(`!!coopPeers['${id}']`, 5000, 'a to see b');
+  // only the host may say so
+  await b.ev("netSend('left', { pid: hostPid }), 0"); await wait(300); ok(await a.ev('online && guestLive()'), 'a guest cannot send others away');
+  await b.ev('leaveOnline(), 0'); await a.until(`!coopPeers['${id}']`, 5000, 'b to be gone for a'); ok(await a.ev('online && guestLive()'), 'a plays on');
+  const i = await a.ev('T.free(1, 40)[0]'); await a.ev(`T.put(${i}, 1), 0`); await h.until(`state[${i}] === 1`, 5000, 'and still reaches the host');
+});
+journey('co-op: a code that leads nowhere', async env => {
+  const p = await settled(env, 'player'), was = await progress(p);
+  await p.ev("chosenTransport = () => PeerNet(); document.getElementById('joinCode').value = 'npxs-nobody'; document.getElementById('btnJoinGo').click(), 0");
+  await p.until("/Check the code/.test(document.getElementById('onlineJoinStatus').textContent)", 5000, 'to be told'); eq(await p.ev('[!!net, online, onlineRole]'), [false, false, null], 'and nothing left open');
+  await p.ev('T.stitch(3), 0'); ok((await p.settle()).ok, 'their own canvas still saves'); ok(JSON.stringify(await progress(p)) !== JSON.stringify(was), 'with the new marks');
+});
 journey('co-op: late joiner, then Clear errors', async env => {
   const h = await env.player('host').tab(), a = await env.player('a').tab(), b = await env.player('b').tab();
   await h.solo('castle'); await host(h, 2); await join(a);

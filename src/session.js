@@ -296,6 +296,9 @@ function onNetMessage(msg, from){
         }
       }
       break;
+    case 'left':        // host → everyone: another guest is gone
+      if (asGuest && d && typeof d.pid === 'string' && d.pid !== hostPid) handlePeerGone('', d.pid);
+      break;
     case 'bye':
       handlePeerGone('A player left.', origin);
       break;
@@ -334,7 +337,13 @@ async function startNet(impl, role, roomId, onReady, onErr){
   });
   impl.on('message', (m, from) => { if (mine()) onNetMessage(m, from); });
   impl.on('close', pid => { if (mine()) handlePeerGone('Connection closed.', pid); });
-  impl.on('error', e => { if (mine()) toast('Connection error: ' + ((e && e.message) || e), true); });
+  impl.on('error', e => {
+    if (!mine()) return;
+    toast('Connection error: ' + ((e && e.message) || e), true);
+    if (role !== 'join' || hostPid) return;
+    dropNet(); setOnlineUI();        // never got as far as a host: a wrong code shows up here, not in the catch below
+    if (onErr) onErr(e);
+  });
   try {
     const info = (await impl.connect({ role, roomId })) || {};
     if (!mine()) { try { impl.close(); } catch (e) {} return; }
@@ -381,13 +390,14 @@ function handlePeerGone(reason, pid){
   if (onlineRole === 'host') {
     if (!pid || !coopPeers[pid]) return;
     delete coopPeers[pid]; delete peerStacks[pid];
+    netSend('left', { pid });        // the other guests have no connection to this one that could close
     toast('A player left.', true); setOnlineUI(); needsDraw = true;
     if (PVP.active) pvpPeerGone(pid);
     return;
   }
   // guest: another guest leaving just removes them; only the host leaving ends it
   if (pid && hostPid && pid !== hostPid) {
-    if (coopPeers[pid]) { delete coopPeers[pid]; needsDraw = true; }
+    if (coopPeers[pid]) { delete coopPeers[pid]; setOnlineUI(); needsDraw = true; }
     if (PVP.active) pvpPeerGone(pid);
     return;
   }
