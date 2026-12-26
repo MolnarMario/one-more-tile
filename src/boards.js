@@ -67,6 +67,9 @@ function wantedPics(o, seed, diff){
 
 // Put marks on the board that is standing and hand it to `owner`.
 function placeBoard(o, owner){
+  // a stroke begun on the board that goes must not run on over this one
+  for (const pl of players) if (pl.drag && pl.drag.mode === 'paint') pl.drag = null;
+  dropTouch();
   BOARD = newBoard(owner);
   if (owner === 'solo') HOME = { map: BOARD.map, seed: BOARD.seed, diff: difficulty };
   generated = true;
@@ -138,6 +141,7 @@ async function openBoard(o){
       if (ZONES.some(z => z.tier !== difficulty)) { regionDone.fill(false); regenZones(); }
       placeBoard(o, owner);
     }
+    tellRecovered();
     switching = 0;
     hideMenu();
     return true;
@@ -179,6 +183,7 @@ async function openBoard(o){
     // another tab may have saved work on a patch of another shape while this one was built
     if (wantedPics(o, seed, diff).some((v, k) => v !== picTier[k])) return openBoard(Object.assign({}, o, { flush: false, quick: true }));
     placeBoard(o, owner);
+    tellRecovered();
     switching = 0;
   } catch (e) {
     console.error('[board]', e);

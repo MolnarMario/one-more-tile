@@ -216,6 +216,7 @@ async function takeSnapshot(d){
 // replaces goes to Earlier versions first, and "Saved" is only said once it is.
 async function keepSharedBoard(){
   if (!guestLive() || !editsOpen()) { toast('One moment, the canvas is still busy.', true); return false; }
+  if (coPend.size) { toast('Your last tiles are still on their way to the host. Try again in a moment.', true); return false; }
   const b = BOARD, rec = captureBoard();
   const r = await withLock(b.key, () => {
     const cur = readSlot(b.key);
@@ -255,7 +256,7 @@ function onNetMessage(msg, from){
       break;
     case 'hello-ack':   // joiner → host: send that specific joiner the board
       if (!asHost || !d) break;
-      if (!d.ok) { delete coopPeers[origin]; toast('A player could not join: their game is a different version.', true); break; }
+      if (!d.ok) { delete coopPeers[origin]; if (PVP.active) pvpLobbyRefresh(); toast('A player could not join: their game is a different version.', true); break; }
       if (PVP.active) { pvpInvite(origin); break; }
       sendSnapshot(origin);
       toast('A player is joining your board.', true);

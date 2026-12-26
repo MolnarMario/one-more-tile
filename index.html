@@ -3163,7 +3163,7 @@ function clueMatchesSol(c){
 // synchronously.
 async function boardCacheProbe(){
   try {
-    await BAKED.load(currentMap);
+    await BAKED.ready(currentMap);     // openBoard has waited already: a download that hangs is not waited for again
     if (bakedClueStr()) return true;   // shipped: no worker time to mask
     return !BCACHE_OFF && await bcacheHas(clueCacheKey());
   } catch (e) { return false; }
@@ -5603,8 +5603,13 @@ async function whenTabGone(tab, at, fn){
 }
 // Fold in edits left by pages that closed before they could take the lock: all of
 // them, or only those for one slot. Same rule as any other save.
+let recovered = null;          // what to say about it, once a board is up to say it on
+function tellRecovered(){
+  if (recovered && !document.getElementById('coopNotes').textContent.includes(recovered)) coopNote(recovered, null, null);
+  recovered = null;
+}
 async function recoverPending(onlyKey){
-  let kept = 0, folded = 0;
+  let kept = 0, folded = 0, stuck = 0;
   for (const jk of lsKeys(JOURNAL_PREFIX)) {
     let j = null;
     try { j = JSON.parse(lsGet(jk)); } catch (e) {}
@@ -5621,15 +5626,15 @@ async function recoverPending(onlyKey){
           if (cur.state !== null && saveMs(j.add)) {
             const time = String(saveMs(cur.time) + saveMs(j.add));
             localStorage.setItem(j.key + '-time', time);      // throws if refused: still in the journal
-            if (lsGet(j.key + '-time') !== time) return;
+            if (lsGet(j.key + '-time') !== time) return;      // a little play time; not worth a warning
           }
         } else {
           if (slotHash(cur) === j.base) {
             rec.time = String(saveMs(cur.time) + saveMs(j.add));
-            if (!putSlot(j.key, rec).ok) return;              // still in the journal; try again next time
+            if (!putSlot(j.key, rec).ok) { stuck++; return; } // still in the journal; try again next time
             folded++;
           } else {
-            if (!keepCopy(j.map, j.seed, rec, 'Edits from a tab that closed').ok) return;
+            if (!keepCopy(j.map, j.seed, rec, 'Edits from a tab that closed').ok) { stuck++; return; }
             kept++;
           }
         }
@@ -5637,7 +5642,9 @@ async function recoverPending(onlyKey){
       }));
     } catch (e) {}
   }
-  if (kept) coopNote('Some edits from another tab clashed with a newer save. Both are safe: see Save or share → Earlier versions.', null, null);
+  if (kept) recovered = 'Some edits from another tab clashed with a newer save. Both are safe: see Save or share → Earlier versions.';
+  if (stuck) recovered = 'Your last edits before the page closed could not be put back: this browser’s storage is full. They are still there. Free some space under Save or share → Earlier versions, then reopen the canvas.';
+  if (!switching) tellRecovered();
   if (folded && !onlyKey) syncFromStore();
   return folded + kept;
 }
@@ -6669,6 +6676,9 @@ function wantedPics(o, seed, diff){
 
 // Put marks on the board that is standing and hand it to `owner`.
 function placeBoard(o, owner){
+  // a stroke begun on the board that goes must not run on over this one
+  for (const pl of players) if (pl.drag && pl.drag.mode === 'paint') pl.drag = null;
+  dropTouch();
   BOARD = newBoard(owner);
   if (owner === 'solo') HOME = { map: BOARD.map, seed: BOARD.seed, diff: difficulty };
   generated = true;
@@ -6740,6 +6750,7 @@ async function openBoard(o){
       if (ZONES.some(z => z.tier !== difficulty)) { regionDone.fill(false); regenZones(); }
       placeBoard(o, owner);
     }
+    tellRecovered();
     switching = 0;
     hideMenu();
     return true;
@@ -6781,6 +6792,7 @@ async function openBoard(o){
     // another tab may have saved work on a patch of another shape while this one was built
     if (wantedPics(o, seed, diff).some((v, k) => v !== picTier[k])) return openBoard(Object.assign({}, o, { flush: false, quick: true }));
     placeBoard(o, owner);
+    tellRecovered();
     switching = 0;
   } catch (e) {
     console.error('[board]', e);
@@ -7842,6 +7854,7 @@ async function takeSnapshot(d){
 // replaces goes to Earlier versions first, and "Saved" is only said once it is.
 async function keepSharedBoard(){
   if (!guestLive() || !editsOpen()) { toast('One moment, the canvas is still busy.', true); return false; }
+  if (coPend.size) { toast('Your last tiles are still on their way to the host. Try again in a moment.', true); return false; }
   const b = BOARD, rec = captureBoard();
   const r = await withLock(b.key, () => {
     const cur = readSlot(b.key);
@@ -7881,7 +7894,7 @@ function onNetMessage(msg, from){
       break;
     case 'hello-ack':   // joiner → host: send that specific joiner the board
       if (!asHost || !d) break;
-      if (!d.ok) { delete coopPeers[origin]; toast('A player could not join: their game is a different version.', true); break; }
+      if (!d.ok) { delete coopPeers[origin]; if (PVP.active) pvpLobbyRefresh(); toast('A player could not join: their game is a different version.', true); break; }
       if (PVP.active) { pvpInvite(origin); break; }
       sendSnapshot(origin);
       toast('A player is joining your board.', true);
@@ -8274,7 +8287,10 @@ function paneLayers(idx, v, now, px, py, pw, ph){
     }
   };
   if (!c || c.key !== key || dirtyRects.length > 60) {
-    if (want !== key) return null;
+    if (want !== key) {
+      if (c && dirtyRects.length) c.key = '';     // these edits are painted now but not kept here
+      return null;
+    }
     if (!c || c.base.width !== w || c.base.height !== h) {
       c = { base: document.createElement('canvas'), top: document.createElement('canvas') };
       for (const cv of [c.base, c.top]) { cv.width = w; cv.height = h; if (!cv.getContext('2d')) return null; }

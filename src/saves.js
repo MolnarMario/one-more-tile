@@ -434,8 +434,13 @@ async function whenTabGone(tab, at, fn){
 }
 // Fold in edits left by pages that closed before they could take the lock: all of
 // them, or only those for one slot. Same rule as any other save.
+let recovered = null;          // what to say about it, once a board is up to say it on
+function tellRecovered(){
+  if (recovered && !document.getElementById('coopNotes').textContent.includes(recovered)) coopNote(recovered, null, null);
+  recovered = null;
+}
 async function recoverPending(onlyKey){
-  let kept = 0, folded = 0;
+  let kept = 0, folded = 0, stuck = 0;
   for (const jk of lsKeys(JOURNAL_PREFIX)) {
     let j = null;
     try { j = JSON.parse(lsGet(jk)); } catch (e) {}
@@ -452,15 +457,15 @@ async function recoverPending(onlyKey){
           if (cur.state !== null && saveMs(j.add)) {
             const time = String(saveMs(cur.time) + saveMs(j.add));
             localStorage.setItem(j.key + '-time', time);      // throws if refused: still in the journal
-            if (lsGet(j.key + '-time') !== time) return;
+            if (lsGet(j.key + '-time') !== time) return;      // a little play time; not worth a warning
           }
         } else {
           if (slotHash(cur) === j.base) {
             rec.time = String(saveMs(cur.time) + saveMs(j.add));
-            if (!putSlot(j.key, rec).ok) return;              // still in the journal; try again next time
+            if (!putSlot(j.key, rec).ok) { stuck++; return; } // still in the journal; try again next time
             folded++;
           } else {
-            if (!keepCopy(j.map, j.seed, rec, 'Edits from a tab that closed').ok) return;
+            if (!keepCopy(j.map, j.seed, rec, 'Edits from a tab that closed').ok) { stuck++; return; }
             kept++;
           }
         }
@@ -468,7 +473,9 @@ async function recoverPending(onlyKey){
       }));
     } catch (e) {}
   }
-  if (kept) coopNote('Some edits from another tab clashed with a newer save. Both are safe: see Save or share → Earlier versions.', null, null);
+  if (kept) recovered = 'Some edits from another tab clashed with a newer save. Both are safe: see Save or share → Earlier versions.';
+  if (stuck) recovered = 'Your last edits before the page closed could not be put back: this browser’s storage is full. They are still there. Free some space under Save or share → Earlier versions, then reopen the canvas.';
+  if (!switching) tellRecovered();
   if (folded && !onlyKey) syncFromStore();
   return folded + kept;
 }

@@ -141,6 +141,18 @@ journey('save: closing one tab never holds up another', async env => {
   env.note = 'lock free after ' + Math.round(slowest) + ' ms at most';
 });
 const HOLD = "T.block = key => new Promise(ready => navigator.locks.request('proverbs2:' + key, () => { ready(); return new Promise(r => { T.letGo = r; }); }));";
+journey('save: edits that cannot be put back are not hidden', async env => {
+  const p = await settled(env, 'player'); await p.ev('T.stitch(4, 60); withLock = () => new Promise(() => {}); 0'); const state = (await p.dump()).state; await p.reload(); await p.until('!lsKeys(JOURNAL_PREFIX).length', 8000).catch(() => {});
+  // the same again, with no room for the record this time
+  const full = "window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/^proverbs2-zenitsu-s12345-v3$/.test(k)) throw new DOMException('full', 'QuotaExceededError'); return __set.call(this, k, v); }; 0";
+  await p.solo('zenitsu'); eq((await p.dump()).state, state, 'put back'); await p.ev("T.stitch(4, 90); writeJournal(BOARD); T.j = JSON.stringify(Object.assign(JSON.parse(lsGet(journalKey(BOARD))), { tab: 'gone', at: 1 })); clearTimeout(saveTimer); dropJournal(BOARD); BOARD.saved = BOARD.edits; localStorage.setItem(JOURNAL_PREFIX + 'gone|' + BOARD.key, T.j), 0"); const more = (await p.dump()).state;
+  await p.ev('openBoard({ map: "castle" })'); await p.ev(full); await p.ev('localStorage.setItem(JOURNAL_PREFIX + "gone|proverbs2-zenitsu-s12345-v3", T.j), 0'); await p.ev("openBoard({ map: 'zenitsu', seed: 12345 })");
+  ok(await p.ev("/could not be put back/.test(document.getElementById('coopNotes').textContent)"), 'the player is told'); eq(await p.ev('lsKeys(JOURNAL_PREFIX).length'), 1, 'and the edits are still there');
+  await p.ev('Storage.prototype.setItem = __set, 0'); await p.ev('openBoard({ map: "castle" })'); await p.ev("openBoard({ map: 'zenitsu', seed: 12345 })"); eq((await p.dump()).state, more, 'with room again they come back');
+});
+journey('save: a download that hangs does not keep a canvas shut', async env => {
+  const p = await env.player('p').tab(); await p.ev("BAKED._pend.castle = new Promise(() => {}); T.opening = openBoard({ map: 'castle' }), 0"); await p.until("editsOpen() && currentMap === 'castle'", 45000, 'the canvas'); ok(await p.ev('clueSource') !== 'bake', 'made here instead');
+});
 journey('save: a journal that grows while it is folded in', async env => {
   const a = await settled(env, 'player'), b = await a.player.tab(); await b.solo('zenitsu');
   const [one, two, state] = await b.ev("(() => { const shot = () => { writeJournal(BOARD); return JSON.stringify(Object.assign(JSON.parse(lsGet(journalKey(BOARD))), { tab: 'gone', at: 1 })); }; T.stitch(2, 50); const x = shot(); T.stitch(3, 80); const y = shot(), s = captureBoard().state; clearTimeout(saveTimer); dropJournal(BOARD); BOARD.saved = BOARD.edits; return [x, y, s]; })()");
@@ -388,6 +400,18 @@ journey('co-op: conflicting marks end the same everywhere', async env => {
   await Promise.all(all.map((p, n) => p.ev(`(async () => { let s = ${n + 1}; for (let q = 0; q < 60; q++) { s = s * 16807 % 2147483647; const c = 200 + s % 60; if (zoneOf[c] < 0) T.put(c, s % 3); if (q % 9 === 8) undo(players[0]); if (q % 25 === 24) clearErrors(); await T.sleep(5); } })()`)));
   await quiet(); await same(h, a, 'after a scramble, a'); await same(h, b, 'after a scramble, b');
 });
+journey('co-op: a stroke does not follow the player home', async env => {
+  const h = await env.player('host').tab(), g = await settled(env, 'guest'), own = (await g.ev("T.slot('zenitsu', 12345)")).state; await h.solo('zenitsu', 12345); await host(h); await join(g);
+  const [i, j] = await g.ev("(() => { fitView(); const v = players[0].view, a = []; for (let i = 0; i < N; i++) { const x = v.x + (i % GW + .5) * v.s, y = v.y + ((i / GW | 0) + .5) * v.s; if (x > 500 && y > 300 && x < innerWidth - 300 && y < innerHeight - 150 && cellOpen(i) && cellOpen(i + 6) && !state[i] && picrossOf[i] < 0) a.push(i); } return [a[0], a[0] + 6]; })()");
+  const at = i => g.ev('(() => { const v = players[0].view; return { x: v.x + (' + i + ' % GW + .5) * v.s, y: v.y + ((' + i + ' / GW | 0) + .5) * v.s }; })()'), mouse = (type, p, b) => g.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', buttons: b, clickCount: 1 });
+  await mouse('mousePressed', await at(i), 1); ok(await g.ev('!!players[0].drag'), 'painting'); env.bus.vanish(h); await g.until("BOARD && BOARD.owner === 'solo' && editsOpen()", 20000, 'their own canvas'); await mouse('mouseMoved', await at(j), 1); await mouse('mouseReleased', await at(j), 0); await wait(700);
+  eq((await g.dump()).state, own, 'untouched on screen'); eq((await g.ev("T.slot('zenitsu', 12345)")).state, own, 'and in storage');
+});
+journey('co-op: keeping a board waits for the last tiles', async env => {
+  const h = await env.player('host').tab(), g = await env.player('guest').tab(); await h.solo('castle'); await host(h); await join(g); env.bus.hold(m => m.t === 'data' && m.d.type === 'edit');
+  const i = await g.ev('T.free(1, 40)[0]'); await g.ev('T.put(' + i + ', 1), 0'); eq(await g.ev('keepSharedBoard()'), false, 'not without them'); env.bus.release(); await g.until('!coPend.size', 8000, 'the host to confirm');
+  ok(await g.ev('keepSharedBoard()'), 'kept'); eq((await g.ev("T.slot('castle')")).state[i], '1', 'with the last tile');
+});
 journey('co-op: the host takes the version of another tab', async env => {
   const h = await env.player('host').tab(), a = await env.player('a').tab(); await h.solo('castle'); await h.ev('T.stitch(5), 0'); ok((await h.settle()).ok, 'saved'); const h2 = await h.player.tab(); await h2.solo('castle');
   await host(h); await join(a); await h2.ev('T.stitch(3, 60), 0'); ok((await h2.settle()).ok, 'the other tab saves'); await h.ev('T.stitch(2, 90), 0'); eq((await h.settle()).why, 'conflict', 'a clash');
@@ -556,6 +580,11 @@ journey('input: a controller starts from where the player is', async env => {
 
 // ---------- 6: drawing ----------
 const PIX = "(() => { const c = document.createElement('canvas'); c.width = cvs.width; c.height = cvs.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(cvs, 0, 0); return g.getImageData(0, 0, c.width, c.height).data; })()";
+journey('drawing: an edit made while the view moves', async env => {
+  const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('fitView(), needsDraw = true, T.sleep(200)'); await p.ev('needsDraw = true, T.sleep(200)');
+  const i = await p.ev('T.free(1, 900)[0]'); await p.ev('T.x = players[0].view.x, players[0].view.x += 40, T.put(' + i + ', 1), needsDraw = true, draw(performance.now()), players[0].view.x = T.x, needsDraw = true, T.sleep(300)');
+  const shot = 'Array.from(' + PIX + ').reduce((h, v) => (h * 31 + v) | 0, 7)', cached = await p.ev(shot); await p.ev('boardGen++, needsDraw = true, T.sleep(300)'); eq(cached, await p.ev(shot), 'it is in the picture');
+});
 journey('drawing: cached panes equal a full repaint', async env => {
   const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('T.stitch(60); T.digit(); T.finish(T.small()), 0'); await wait(1300);
   const diff = scene => p.ev(`(async () => { startLoop = () => {}; const now = performance.now(); ${scene}; const real = paneLayers; T.real = T.real || real;
