@@ -325,13 +325,24 @@ journey('versus: one tile decides it, and a draw is a draw', async env => {
   for (const extra of [1, 0]) {
     const e = Object.assign({}, env, { bus: new env.bus.constructor() }); e.player = n => { const p = env.player(n); p.env = e; return p; };
     const { h, g } = await match(e, 1, { rule: 'timed', target: 7 });
-    await enter(g[0]); await h.until('Object.keys(PVP.ready).length === 1', 20000); await h.ev('PVP.target = 4; pvpLobbyAdvance()');
+    await enter(g[0]); await h.until('Object.keys(PVP.ready).length === 1', 20000); await g[0].ev('PVP.target = 6'); await h.ev('PVP.target = 6; pvpLobbyAdvance()');   // a short match, for both
     for (const p of [h, g[0]]) await p.until('pvpLive()', 8000);
     await h.ev('T.stitch(10), 0'); await g[0].ev('T.stitch(' + (10 + extra) + '), 0');
     for (const p of [h, g[0]]) await p.until("PVP.phase === 'over'", 15000, 'the whistle');
     eq([await h.ev('PVP.result.winner'), await g[0].ev('PVP.result.winner')], extra ? [e.bus.idOf(g[0]), 'me'] : [null, null], extra ? 'a lead of one tile' : 'level');
     await h.ev('T.put(T.free(1)[0], 1)'); eq(await h.ev('PVP.result.scores.me.tiles'), 10, 'nothing counts after it');
   }
+});
+journey('versus: a busy start still ends on time for both', async env => {
+  const { h, g } = await match(env, 1, { rule: 'timed', target: 7 });
+  // every answer to the guest's clock is slow while it waits, as on a device still catching its breath
+  await h.ev("netSendTo = (o => (to, type, d) => type === 'pvp-pong' && PVP.phase === 'lobby' ? setTimeout(() => o(to, type, d), 1600) : o(to, type, d))(netSendTo), 0");
+  await enter(g[0]); await h.until('Object.keys(PVP.ready).length === 1', 20000); await g[0].until('pvpBestRtt < 5000', 8000);
+  const off = await g[0].ev('pvpBestRtt'); ok(off > 1500, 'a poor reading to begin with: ' + off); await g[0].ev('PVP.target = 3'); await h.ev('PVP.target = 3; pvpLobbyAdvance()');
+  for (const p of [h, g[0]]) await p.until('pvpLive()', 8000);
+  const when = p => p.ev('(() => { const o = Date.now() - performance.now(); return [o + PVP.startAt, o + PVP.endsAt]; })()'), a = await when(h), b = await when(g[0]), d = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
+  env.note = 'clocks ' + Math.round(d) + ' ms apart'; ok(d < 150, 'both start and end together: ' + Math.round(d) + ' ms apart');
+  await g[0].until("PVP.phase === 'over'", 15000, 'the result');
 });
 
 // ---------- 7: co-op order ----------

@@ -435,13 +435,19 @@ function pvpArm(startAt){
   pvpSendNext = 0; pvpLast = '';
   recomputeScores();
   buildPvpBar();
-  pvpAfter(startAt - performance.now(), () => {
+  pvpSchedule();
+}
+// Called again when a better clock reading moves the start: a timer set for the old
+// moment finds it is too early and leaves it to the new one.
+function pvpSchedule(){
+  const at = (t, fn) => pvpAfter(Math.max(0, t() - performance.now()), () => { if (performance.now() >= t() - 5) fn(); });
+  at(() => PVP.startAt, () => {
     if (PVP.phase !== 'countdown') return;
     PVP.phase = 'live'; needsDraw = true;
     updatePvpBar();
     toast('Go! ' + pvpRuleText(), true);
   });
-  if (PVP.endsAt) pvpAfter(PVP.endsAt - performance.now(), pvpTimeUp);
+  if (PVP.endsAt) at(() => PVP.endsAt, pvpTimeUp);
 }
 function pvpLobbyAbort(){
   if (pvpLobbyStage === 'waiting' && net) netSend('pvp-cancel', { reason: 'The host cancelled the match.' });
@@ -617,6 +623,16 @@ function pvpClockSample(d){
   if (!(rtt >= 0) || !isFinite(d.h) || rtt >= pvpBestRtt) return;
   pvpBestRtt = rtt;
   PVP.offset = d.h - (d.t + rtt / 2);
+  if (PVP.phase !== 'countdown') return;
+  PVP.startAt = pvpGuestStartAt();
+  if (PVP.endsAt) PVP.endsAt = PVP.startAt + PVP.target * 1000;
+  pvpSchedule();
+}
+// the host's start, on this page's clock
+let pvpHostStart = 0;
+function pvpGuestStartAt(){
+  const now = performance.now();
+  return Math.max(now - 5000, Math.min(now + 15000, pvpHostStart - PVP.offset));
 }
 async function pvpGuestSetup(d){
   const link = net, here = () => net === link && onlineRole === 'join';
@@ -635,8 +651,8 @@ async function pvpGuestSetup(d){
   const ping = () => netSendTo(hostPid, 'pvp-ping', { matchId: PVP.matchId, t: performance.now() });
   for (let k = 0; k < 6; k++) pvpAfter(k * 120, ping);
   // this device has just built a board and may still be catching its breath: keep
-  // measuring until the start, so that one calm round trip is enough
-  const again = () => pvpAfter(1000, () => { if (PVP.phase === 'lobby') { ping(); again(); } });
+  // measuring until the first stitch, so that one calm round trip is enough
+  const again = () => pvpAfter(PVP.phase === 'countdown' ? 250 : 1000, () => { if (PVP.phase === 'lobby' || PVP.phase === 'countdown') { ping(); again(); } });
   again();
   document.getElementById('onlineModal').classList.remove('show');   // the join panel has done its job
   setOnlineUI();
@@ -649,5 +665,7 @@ function pvpGuestStart(d){
   if (pvpBestRtt === Infinity) PVP.offset = (d.startAt - lead) - now;   // no sample made it: assume no delay
   // everyone but us, the host first; names on the wire are the host's
   PVP.roster = [hostPid, ...d.roster.slice(0, NET_MAX_PEERS).map(fromHost).filter(t => t && t !== 'me')];
-  pvpArm(Math.max(now - 5000, Math.min(now + 15000, d.startAt - PVP.offset)));
+  pvpHostStart = d.startAt;
+  pvpArm(pvpGuestStartAt());
+  netSendTo(hostPid, 'pvp-ping', { matchId: PVP.matchId, t: performance.now() });
 }
