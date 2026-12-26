@@ -51,6 +51,7 @@ const lockWait = ms => new Promise(r => setTimeout(r, ms));
 // changes arrive in order, so everything written before the number is there too.
 const SYNC_PREFIX = 'proverbs2-sync-';
 const SYNC_HOLD_MS = 150, SYNC_WAIT_MS = 5000;
+const asking = new Set();          // lock requests of this page that have not been granted yet
 const myMarks = {};                // name -> lets go of the mark this tab holds for it
 const markLock = name => 'proverbs2:mark:' + name + '#';
 const seenMark = name => parseInt(lsGet(SYNC_PREFIX + name), 10) || 0;
@@ -91,9 +92,11 @@ async function markWrites(name, n){
 async function withLock(name, fn){
   if (locksOK) {
     let ran = false;
+    const ask = new AbortController(), tooLong = setTimeout(() => ask.abort(), 8000);
+    asking.add(ask);
     try {
-      const opts = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? { signal: AbortSignal.timeout(8000) } : {};
-      return await navigator.locks.request('proverbs2:' + name, opts, async () => {
+      return await navigator.locks.request('proverbs2:' + name, { signal: ask.signal }, async () => {
+        asking.delete(ask);
         const n = await seeLastWrites(name);
         ran = true;
         try { return fn(); } finally { await markWrites(name, n + 1).catch(() => lockWait(SYNC_HOLD_MS)); }
@@ -102,7 +105,7 @@ async function withLock(name, fn){
       if (ran) throw e;
       if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) return { ok: false, why: 'busy' };
       locksOK = false;   // refused here (some file:// contexts): use the storage lease from now on
-    }
+    } finally { clearTimeout(tooLong); asking.delete(ask); }
   }
   const p = lockChain.then(() => leaseLock(name, fn));
   lockChain = p.catch(() => {});
@@ -130,7 +133,16 @@ async function leaseLock(name, fn){
 }
 // Held for as long as this page lives, so another tab can tell whether the page
 // that left a journal behind is really gone.
-if (locksOK) { try { navigator.locks.request('proverbs2:tab-' + TAB_ID, () => new Promise(() => {})).catch(() => {}); } catch (e) {} }
+let letGoOfTab = null;
+if (locksOK) { try { navigator.locks.request('proverbs2:tab-' + TAB_ID, () => new Promise(r => { letGoOfTab = r; })).catch(() => {}); } catch (e) {} }
+// ⚠ A page on its way out must not wait for a lock: the browser would grant it to a page
+// that no longer runs, and keep every other tab from saving until it has cleaned up,
+// ten seconds later. So the requests are withdrawn, and the journal speaks for this page.
+function leaveLocks(){
+  for (const a of asking) a.abort();
+  asking.clear();
+  if (letGoOfTab) letGoOfTab();
+}
 
 // ---------- one canvas's stored record ----------
 function readSlot(key){ const s = {}; for (const [f, sfx] of SLOT_FIELDS) s[f] = lsGet(key + sfx); return s; }
@@ -302,6 +314,7 @@ function commitBoard(b){
   } else return { ok: true };
   timerBase += time - mine;
   b.time = time;
+  dropJournal(b);             // here, not later: a journal left beside its own save would count the time twice
   return { ok: true };
 }
 // Store everything pending on the player's own board. Resolves { ok } once the
@@ -314,8 +327,11 @@ function flushSave(){
   return withLock(b.key, () => (BOARD === b && b.owner === 'solo') ? commitBoard(b) : { ok: true })
     .catch(error => ({ ok: false, why: 'write', error, restored: true }))
     .then(r => {
-      if (r.ok) { if (!boardDirty(b)) dropJournal(b); clearSaveTrouble(b); }
-      else if (BOARD === b && b.owner === 'solo') { writeJournal(b); setSaveTrouble(b, r); }
+      if (r.ok) clearSaveTrouble(b);
+      else if (BOARD === b && b.owner === 'solo') {
+        writeJournal(b); setSaveTrouble(b, r);
+        if (r.why === 'busy' && !pageLeft) { clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 1000); }   // it comes free by itself
+      }
       return r;
     });
 }
@@ -396,10 +412,13 @@ function persistMenuSummary(){
 
 // ---------- journals: what a closing page leaves behind ----------
 function journalKey(b){ return JOURNAL_PREFIX + TAB_ID + '|' + b.key; }
+// The marks if any are pending, and the play time since the last save either way.
 function writeJournal(b){
-  if (!boardDirty(b) || BOARD !== b) return true;
+  if (BOARD !== b || b.owner !== 'solo') return true;
+  const add = Math.max(0, timerTotal() - b.time);
+  if (!boardDirty(b) && !add) return true;
   const text = JSON.stringify({ v: 1, tab: TAB_ID, at: Date.now(), key: b.key, map: b.map, seed: b.seed, diff: difficulty,
-    base: slotHash(b.base), add: Math.max(0, timerTotal() - b.time), rec: packRec(captureBoard()) });
+    base: slotHash(b.base), add, rec: boardDirty(b) ? packRec(captureBoard()) : null });
   try { localStorage.setItem(journalKey(b), text); return localStorage.getItem(journalKey(b)) === text; } catch (e) { return false; }
 }
 function dropJournal(b){ try { localStorage.removeItem(journalKey(b)); } catch (e) {} }
@@ -420,14 +439,20 @@ async function recoverPending(onlyKey){
   for (const jk of lsKeys(JOURNAL_PREFIX)) {
     let j = null;
     try { j = JSON.parse(lsGet(jk)); } catch (e) {}
-    if (!j || !j.key || !j.rec || (onlyKey && j.key !== onlyKey)) continue;
+    if (!j || !j.key || (onlyKey && j.key !== onlyKey)) continue;
     try {
       await whenTabGone(j.tab, j.at, () => withLock(j.key, () => {
         if (lsGet(jk) === null) return;                       // another page got here first
         const rec = unpackRec(j.rec);
-        if (!rec || rec.state === null) return;
+        if (j.rec && (!rec || rec.state === null)) return;
         const cur = readSlot(j.key);
-        if (!sameSlot(cur, rec)) {
+        if (!rec || sameSlot(cur, rec)) {                     // only play time is missing
+          if (cur.state !== null && saveMs(j.add)) {
+            const time = String(saveMs(cur.time) + saveMs(j.add));
+            localStorage.setItem(j.key + '-time', time);      // throws if refused: still in the journal
+            if (lsGet(j.key + '-time') !== time) return;
+          }
+        } else {
           if (slotHash(cur) === j.base) {
             rec.time = String(saveMs(cur.time) + saveMs(j.add));
             if (!putSlot(j.key, rec).ok) return;              // still in the journal; try again next time
@@ -461,21 +486,53 @@ function syncFromStore(){
 }
 // put the stored progress back on the board that is already standing
 function replaySave(){
+  const running = timerStart >= 0, add = Math.max(0, timerTotal() - BOARD.time);
   wipeBoard();
   loadSave();
+  timerBase += add;                // played here and not stored yet: the next save banks it
   settleBoard();
+  if (running && !gameWon) timerStart = Date.now();
 }
-addEventListener('storage', e => { if (BOARD && e.key === BOARD.key) setTimeout(syncFromStore, 250); });
+// tiles, digits or patches: any of them is progress another tab has made
+let syncTimer = null;
+addEventListener('storage', e => {
+  if (!BOARD || [BOARD.key, BOARD.key + '-plots', BOARD.key + '-pic'].indexOf(e.key) < 0) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncFromStore, 250);
+});
 
 // Pause + bank the clock and get pending edits onto disk whenever the page may be
 // about to go away. The journal is synchronous; the locked save follows if the
 // page lives long enough, and clears the journal again.
+// Hidden is often the last thing a page hears, so the journal is written there and then.
+// The save proper follows in a moment, which a page that is closing never reaches.
 function saveOnHide(){
+  if (pageLeft) return;
   timerFold();
-  if (BOARD) { writeJournal(BOARD); flushSave(); }
+  if (BOARD) { writeJournal(BOARD); clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 300); }
 }
+let pageLeft = false;
 addEventListener('visibilitychange', () => { if (document.hidden) saveOnHide(); else syncFromStore(); });
-addEventListener('pagehide', saveOnHide);
+addEventListener('pagehide', () => {
+  if (pageLeft) return;
+  timerFold();
+  if (BOARD && !writeJournal(BOARD)) return;   // no journal: all there is, is this page
+  pageLeft = true;
+  leaveLocks();
+});
+// brought back by the Back button: others may have stored this page's journal since
+addEventListener('pageshow', e => { if (e.persisted && pageLeft) location.reload(); });
+// Another tab left a journal for the canvas on screen. If that tab only went into the
+// background it stores the edits itself; if it closed, they are folded in here.
+function watchJournal(jk, tries){
+  setTimeout(async () => {
+    const b = BOARD;
+    if (lsGet(jk) === null || !b || b.owner !== 'solo' || !jk.endsWith('|' + b.key)) return;
+    if (editsOpen() && !boardDirty(b)) { await recoverPending(b.key); if (BOARD === b) syncFromStore(); }
+    if (lsGet(jk) !== null && tries > 1) watchJournal(jk, tries - 1);
+  }, 1000);
+}
+addEventListener('storage', e => { if (e.key && e.newValue && e.key.startsWith(JOURNAL_PREFIX) && BOARD && e.key.endsWith('|' + BOARD.key)) watchJournal(e.key, 15); });
 addEventListener('beforeunload', e => {
   if (BOARD && BOARD.trouble && boardDirty(BOARD) && !writeJournal(BOARD)) { e.preventDefault(); e.returnValue = ''; }
 });

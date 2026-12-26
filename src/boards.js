@@ -163,7 +163,7 @@ async function openBoard(o){
     regionDone = []; regionDoneAt = [];
     sampleImage(image);      // paint + edge map (region borders flood along the edges)
     buildLayout();
-    resetSelections();
+    forgetSquares();
     const want = wantedPics(o, seed, diff);
     picTier.fill(Math.max(0, DIFF_ORDER.indexOf(diff)));
     want.forEach((v, k) => { picTier[k] = v; });

@@ -306,8 +306,11 @@ progress, _pct, _hdr}`.
   - `putSlot()` writes a whole record, reads it back, and restores the old one if any part fails.
     `flushSave()` waits for the outcome; `scheduleSave()` debounces onto it (400 ms). A failure shows
     `#saveNote`, and anything that would replace the board stops and asks (`#saveModal`).
-  - **A closing page cannot wait for a lock**, so `saveOnHide()` writes a journal
-    (`proverbs2-pending-<tab>|<key>`), which `recoverPending()` folds in under the same rules.
+  - ⚠ **A closing page must never ask for a lock**: the browser grants it to a page that no longer runs,
+    and no other tab can save for ten seconds. It writes a journal (`proverbs2-pending-<tab>|<key>`:
+    pending marks, and play time not banked yet), withdraws its requests and lets go of its tab lock
+    (`leaveLocks`). `recoverPending()` folds the journal in under the same rules, at the next visit or,
+    through `watchJournal()`, in a tab that is still open on that canvas.
   - **Before anything replaces a stored save** (reset, import, keeping a friend's board, a conflict),
     `keepCopy()` puts the old one under `proverbs2-keep-<map>|<seed>|<stamp>`. No copy, no
     replacement. Copies are listed in ⋯ → Share, can be restored, and are never deleted automatically.

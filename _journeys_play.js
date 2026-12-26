@@ -126,6 +126,19 @@ journey('save: edits the player let go stay gone', async env => {
   await p.reload(); await wait(1500); eq(marks(await p.ev("T.slot('zenitsu', 12345)")), was, 'the save is the one from before');
   ok(await p.ev("listKept('zenitsu').some(k => unpackRec(k.rec).state === " + JSON.stringify(lost) + ')'), 'and what was let go can still be found');
 });
+journey('save: closing one tab never holds up another', async env => {
+  const a = await settled(env, 'player'); let slowest = 0;
+  for (let n = 0; n < 6; n++) {
+    const b = await a.player.tab(); await b.solo('zenitsu'); const before = await a.ev("saveMs(lsGet(BOARD.key + '-time'))");
+    // the other tab closes with a stitch and a minute that only its journal has
+    await b.ev(`T.stitch(1, ${200 + n * 3}); timerStart -= 60000; 0`); const state = (await b.dump()).state; await b.close();
+    const free = await a.ev("(async () => { const t = performance.now(); const r = await withLock(BOARD.key, () => true); return [r, performance.now() - t]; })()"); eq(free[0], true, 'the lock is free'); slowest = Math.max(slowest, free[1]); ok(free[1] < 2000, 'and at once: ' + free[1]);
+    await a.until('T.dump().state === ' + JSON.stringify(state), 9000, 'the tab that stayed to show it');
+    const t = await a.ev("saveMs(lsGet(BOARD.key + '-time'))"); ok(t >= before + 60000 && t < before + 75000, 'its time, once: ' + before + ' -> ' + t); eq(await a.ev('lsKeys(JOURNAL_PREFIX)'), [], 'no journal left');
+    await a.ev(`T.stitch(1, ${60 + n * 3}), 0`); const r = await a.settle(); ok(r.ok, 'the tab that stayed saves: ' + r.why);
+  }
+  env.note = 'lock free after ' + Math.round(slowest) + ' ms at most';
+});
 journey('save: a write that stops half way', async env => {
   const p = await settled(env, 'player'), before = await progress(p);
   await p.ev("window.__set = Storage.prototype.setItem; window.n = 0; Storage.prototype.setItem = function (k, v) { if (/-v3-pic$/.test(k) && n++ < 1) throw new DOMException('full', 'QuotaExceededError'); return __set.call(this, k, v); }; T.stitch(6), 0");
@@ -447,6 +460,29 @@ journey('timing: clock and win dialog', async env => {
   await p.ev(finish); await p.solo('fighters'); await wait(1300); eq(await p.ev(won), false, 'so does leaving');
   await p.solo('castle'); await wait(1300); eq([await p.ev('gameWon'), await p.ev(won)], [true, false], 'a finished canvas opens finished, without a fanfare');
   const t = (await p.dump()).time; await p.ev('T.put(5, 1), 0'); eq([await p.ev(run), (await p.dump()).time], [false, t], 'and its clock stays put');
+});
+
+journey('timing: play time outlives other tabs and a closed page', async env => {
+  const a = await settled(env, 'player'), b = await a.player.tab(); await b.solo('zenitsu'); const stored = p => p.ev("saveMs(lsGet('proverbs2-zenitsu-s12345-v3-time'))");
+  // the marks are saved, the clock runs on, and the other tab saves something
+  await a.ev('T.stitch(1, 60), 0'); ok((await a.settle()).ok, 'A saved'); const t0 = await stored(a); await a.ev('timerStart -= 60000, 0');
+  await b.until('T.dump().state === ' + JSON.stringify((await a.dump()).state), 5000, 'B to catch up'); await b.ev('T.stitch(1, 90), 0'); ok((await b.settle()).ok, 'B saved'); const state = (await b.dump()).state;
+  await a.until('T.dump().state === ' + JSON.stringify(state), 5000, 'A to show it'); let t = await a.ev('timerTotal()'); ok(t >= t0 + 60000 && t < t0 + 75000, 'A keeps its minute: ' + t0 + ' -> ' + t);
+  ok((await a.settle()).ok, 'stored'); t = await stored(a); ok(t >= t0 + 60000 && t < t0 + 80000, 'once: ' + t);
+  // digits alone are progress too, and the other tab hears of them
+  const q = await b.ev('T.digit()'); ok((await b.settle()).ok, 'B saved a digit'); await a.until(`ZONES[0].entries[${q}] === ZONES[0].solution[${q}]`, 5000, 'A to show the digit');
+  // the page goes while nothing but the clock is pending, and cannot take the lock
+  await b.close(); await a.ev('T.stitch(1, 120), 0'); { const r = await a.settle(); ok(r.ok, 'saved: ' + r.why); } const t1 = await stored(a), marks1 = (await a.dump()).state;
+  await a.ev('timerStart -= 120000; withLock = () => new Promise(() => {}); 0'); await a.reload(); await a.until("!lsKeys(JOURNAL_PREFIX).length", 8000, 'the journal to be folded in'); const t2 = await stored(a);
+  ok(t2 >= t1 + 120000 && t2 < t1 + 140000, 'two more minutes: ' + t1 + ' -> ' + t2); eq((await a.ev("T.slot('zenitsu', 12345)")).state, marks1, 'and the same marks');
+  await a.solo('zenitsu'); await a.reload(); await wait(1500); eq(await stored(a), t2, 'nothing is counted twice');
+});
+journey('input: a controller starts from where the player is', async env => {
+  const p = await env.player('p').tab(); await p.ev("T.pad = (b, ax) => { const gp = { connected: true, axes: [ax || 0, 0, 0, 0], buttons: Array.from({ length: 17 }, (_, k) => ({ pressed: k === b, value: 0 })) }; players[0].padPrev = []; pollPad(players[0], gp, performance.now()); }, players[0].padActive = true, 0");
+  await p.solo('castle'); const mid = await p.ev('cellAt(paneW(players[0]) / 2, paneH(players[0]) / 2, players[0].view)');
+  await p.ev('T.pad(-1), 0'); eq(await p.ev('players[0].cursor'), mid, 'the middle of the view, at once');
+  const i = await p.ev('T.free(1, 70)[0]'); await p.ev(`players[0].cursor = ${i}; T.pad(padMap.light), 0`); eq(await p.ev(`state[${i}]`), 1, 'the button stitches');
+  await p.ev('undo(players[0]), 0'); eq([await p.ev(`state[${i}]`), await p.ev('players[0].cursor')], [0, i], 'undo leaves the cursor where it is'); await p.ev('T.pad(padMap.light), 0'); eq(await p.ev(`state[${i}]`), 1, 'ready to go again');
 });
 
 // ---------- 6: drawing ----------
