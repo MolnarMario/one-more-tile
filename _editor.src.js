@@ -23,9 +23,10 @@ const ED = {
   newRegions: [],
   drag: null,                // { mode:'wall'|'pan', ... }
   lastVertex: null,          // [vx, vy] during a wall stroke
-  curStroke: null,           // [{type,idx,old}, …] for undo
+  curStroke: null,           // [{type,idx,old}, …], the borders a stroke changed
   hoverEdge: null,
-  undo: [],
+  undo: [],                  // see pushUndo
+  carried: {},               // region id -> the id its quote had before the last detect()
   spaceHeld: false,
 };
 
@@ -101,6 +102,10 @@ function placePlotsNow(){
   fillPlotCells();                       // sets zoneOf/picrossOf + each plot's .cells (Block A)
 }
 
+// Bank one undo step: the borders that changed, and every quote as it stood. When an
+// edit merges two regions only one text fits the result; undoing brings the other back.
+function pushUndo(walls){ ED.undo.push({ walls, label: ED.label, quotes: Object.assign({}, ED.quotes), after: null }); }
+
 // ---------- region detection (flood-fill, row-major first-encounter) ----------
 // Row-major first-encounter id assignment exactly reproduces the game's
 // growRegions compaction, so the ids the editor shows == the ids baked into
@@ -137,6 +142,8 @@ function detect(){
   attachPlots();                                             // sets z.attached / p.attached (Block A)
 
   carryQuotes(lab);
+  const step = ED.undo[ED.undo.length - 1];
+  if (step && !step.after) step.after = Object.assign({}, ED.quotes);   // what the edit made of the quotes
   ED.prevLabel = lab; ED.label = lab;
   // cache each region's label position (centroid-nearest cell) so render() needn't scan all cells
   ED.labelPos = [];
@@ -153,7 +160,7 @@ function detect(){
 // carry each quote onto whichever new region most overlaps the old one it was on
 function carryQuotes(lab){
   const prev = ED.prevLabel;
-  ED.newRegions = [];
+  ED.newRegions = []; ED.carried = {};
   if (!prev) { for (let r = 0; r < ED.edRegPix; r++) ED.newRegions.push(r); return; }
   const ov = Array.from({ length: ED.edRegPix }, () => new Map());
   for (let i = 0; i < N; i++) { const a = lab[i], b = prev[i]; if (a < 0 || b < 0) continue; ov[a].set(b, (ov[a].get(b) || 0) + 1); }
@@ -163,7 +170,7 @@ function carryQuotes(lab){
   const newQuotes = {}, usedNew = new Set(), usedOld = new Set();
   for (const [, a, b] of pairs) {
     if (usedNew.has(a) || usedOld.has(b)) continue;
-    usedNew.add(a); usedOld.add(b);
+    usedNew.add(a); usedOld.add(b); ED.carried[a] = b;
     if (ED.quotes[b] !== undefined && ED.quotes[b] !== '') newQuotes[a] = ED.quotes[b];
   }
   for (let r = 0; r < ED.edRegPix; r++) if (!usedNew.has(r)) ED.newRegions.push(r);
@@ -321,7 +328,7 @@ addEventListener('mouseup', () => {
   ED.drag = null;
   if (wasWall && ED.curStroke && ED.curStroke.length) {
     if ($('cbAutoClose').checked) autoClose();
-    ED.undo.push(ED.curStroke);
+    pushUndo(ED.curStroke);
     ED.curStroke = null;
     detect(); render();
   } else { ED.curStroke = null; }
@@ -361,9 +368,17 @@ function autoClose(){
 
 function undo(){
   if (!ED.undo.length) { setStatus('Nothing to undo.'); return; }
-  const st = ED.undo.pop();
+  const step = ED.undo.pop(), st = step.walls, now = ED.quotes, was = step.after || {};
   for (let i = st.length - 1; i >= 0; i--) { const c = st[i]; const arr = c.type === 'v' ? ED.vWall : ED.hWall; arr[c.idx] = c.old; }
-  detect(); render();
+  detect();
+  // the same borders give the same ids, so the texts from before the edit fit again;
+  // whatever was typed since stays. (Other plots, other ids: then only carry over.)
+  if (step.label && step.label.length === N && step.label.every((v, i) => v === ED.label[i])) {
+    const back = Object.assign({}, step.quotes);
+    for (const a in ED.carried) { const b = ED.carried[a]; if ((now[b] || '') !== (was[b] || '')) back[a] = now[b]; }
+    ED.quotes = back; rebuildPanel();
+  }
+  render();
 }
 
 // ---------- helpers: walls from image edges, solvability check ----------
@@ -374,7 +389,7 @@ function wallsFromEdges(){
   ED.curStroke = [];
   for (let y = 0; y < GH; y++) for (let x = 0; x < GW - 1; x++) if (grad(y * GW + x, y * GW + x + 1) >= t) setWall('v', x, y, 1);
   for (let y = 0; y < GH - 1; y++) for (let x = 0; x < GW; x++) if (grad(y * GW + x, (y + 1) * GW + x) >= t) setWall('h', x, y, 1);
-  if (ED.curStroke.length) { ED.undo.push(ED.curStroke); }
+  if (ED.curStroke.length) pushUndo(ED.curStroke);
   ED.curStroke = null;
   detect(); render();
   setStatus(`Added walls where image gradient ≥ ${t}. Prune with the eraser, then redraw cleanly.`);
@@ -473,7 +488,7 @@ function exportMapDef(){
 function setTool(t){ ED.tool = t; $('btnDraw').classList.toggle('on', t === 'draw'); $('btnErase').classList.toggle('on', t === 'erase'); }
 $('btnDraw').onclick = () => setTool('draw');
 $('btnErase').onclick = () => setTool('erase');
-$('btnClear').onclick = () => { if (!ED.haveImage) return; ED.undo.push(captureAll()); ED.vWall.fill(0); ED.hWall.fill(0); detect(); render(); };
+$('btnClear').onclick = () => { if (!ED.haveImage) return; pushUndo(captureAll()); ED.vWall.fill(0); ED.hWall.fill(0); detect(); render(); };
 $('btnUndo').onclick = undo;
 $('btnFit').onclick = () => { fitView(); render(); };
 $('btnZoomIn').onclick = () => { ED.view.s = Math.min(60, ED.view.s * 1.25); render(); };
