@@ -131,10 +131,11 @@ journey('save: closing one tab never holds up another', async env => {
   for (let n = 0; n < 6; n++) {
     const b = await a.player.tab(); await b.solo('zenitsu'); const before = await a.ev("saveMs(lsGet(BOARD.key + '-time'))");
     // the other tab closes with a stitch and a minute that only its journal has
-    await b.ev(`T.stitch(1, ${200 + n * 3}); timerStart -= 60000; 0`); const state = (await b.dump()).state; await b.close();
+    await b.ev(`T.stitch(1, ${200 + n * 3}); timerStart -= 60000; 0`); const state = (await b.dump()).state; if (n % 2) ok((await b.settle()).ok, 'saved before it goes');   // then only play time is left for the journal
+    await b.close();
     const free = await a.ev("(async () => { const t = performance.now(); const r = await withLock(BOARD.key, () => true); return [r, performance.now() - t]; })()"); eq(free[0], true, 'the lock is free'); slowest = Math.max(slowest, free[1]); ok(free[1] < 2000, 'and at once: ' + free[1]);
     await a.until('T.dump().state === ' + JSON.stringify(state), 9000, 'the tab that stayed to show it');
-    const t = await a.ev("saveMs(lsGet(BOARD.key + '-time'))"); ok(t >= before + 60000 && t < before + 75000, 'its time, once: ' + before + ' -> ' + t); eq(await a.ev('lsKeys(JOURNAL_PREFIX)'), [], 'no journal left');
+    const t = await a.ev("saveMs(lsGet(BOARD.key + '-time'))"); ok(t >= before + 60000 && t < before + 75000, 'its time, once: ' + before + ' -> ' + t); await a.until('!lsKeys(JOURNAL_PREFIX).length', 9000, 'no journal left');
     await a.ev(`T.stitch(1, ${60 + n * 3}), 0`); const r = await a.settle(); ok(r.ok, 'the tab that stayed saves: ' + r.why);
   }
   env.note = 'lock free after ' + Math.round(slowest) + ' ms at most';
