@@ -442,7 +442,9 @@ async function recoverPending(onlyKey){
     if (!j || !j.key || (onlyKey && j.key !== onlyKey)) continue;
     try {
       await whenTabGone(j.tab, j.at, () => withLock(j.key, () => {
-        if (lsGet(jk) === null) return;                       // another page got here first
+        // as it is now: the page may have written more while we waited for it to go
+        try { j = JSON.parse(lsGet(jk)); } catch (e) { return; }
+        if (!j || !j.key) return;                             // another page got here first
         const rec = unpackRec(j.rec);
         if (j.rec && (!rec || rec.state === null)) return;
         const cur = readSlot(j.key);
@@ -534,7 +536,7 @@ function watchJournal(jk, tries){
 }
 addEventListener('storage', e => { if (e.key && e.newValue && e.key.startsWith(JOURNAL_PREFIX) && BOARD && e.key.endsWith('|' + BOARD.key)) watchJournal(e.key, 15); });
 addEventListener('beforeunload', e => {
-  if (BOARD && BOARD.trouble && boardDirty(BOARD) && !writeJournal(BOARD)) { e.preventDefault(); e.returnValue = ''; }
+  if (BOARD && boardDirty(BOARD) && !writeJournal(BOARD)) { e.preventDefault(); e.returnValue = ''; }
 });
 
 // ---------- the play clock ----------
@@ -600,6 +602,10 @@ async function resolveConflict(mine){
   dropJournal(b); clearSaveTrouble(b); closeSaveTrouble(); saveRetry = null;
   // show the version that won before going on with whatever the conflict interrupted
   if (!mine && !(await openBoard({ map: b.map, seed: b.seed, flush: false, quick: true }))) return;
+  if (!mine && online && onlineRole === 'host') {      // the guests are still looking at the other version
+    for (const k in peerStacks) delete peerStacks[k];
+    for (const pid of peerIds()) sendSnapshot(pid);
+  }
   if (next) next();
 }
 document.getElementById('saveNote').onclick = () => askSaveTrouble(BOARD && BOARD.trouble, null);
@@ -722,10 +728,15 @@ async function restoreKept(keptKey){
   try { k = JSON.parse(lsGet(keptKey)); } catch (e) {}
   const rec = k && unpackRec(k.rec);
   if (!rec || k.map !== currentMap || rec.state === null || rec.state.length !== N) { toast('That copy could not be read.', true); return false; }
+  // from here the board takes no more edits: they would be on the version that goes
+  const token = nextLoad(), live = () => token === loadToken, free = () => { if (live()) switching = 0; };
+  switching = token;
   const f = await flushSave();
-  if (!f.ok) { askSaveTrouble(f, () => restoreKept(keptKey)); return false; }
+  if (!live()) return false;
+  if (!f.ok) { free(); askSaveTrouble(f, () => restoreKept(keptKey)); return false; }
   const key = saveKeyFor(k.map, k.seed);
   const r = await withLock(key, () => {
+    if (!live()) return { ok: false, why: 'busy' };      // the player went somewhere else meanwhile
     const cur = readSlot(key);
     if (recHasMarks(cur)) { const c = keepCopy(k.map, k.seed, cur, 'Before restoring a copy'); if (!c.ok) return c; }
     const next = {
@@ -735,7 +746,8 @@ async function restoreKept(keptKey){
     };
     return putSlot(key, next);
   }).catch(error => ({ ok: false, why: 'write', error }));
-  if (!r.ok) { toast('Could not restore that copy. Your current progress is unchanged.', true); return false; }
+  if (!r.ok) { free(); toast('Could not restore that copy. Your current progress is unchanged.', true); return false; }
+  if (!live()) return false;
   document.getElementById('shareModal').classList.remove('show');
   const ok = await openBoard({ map: k.map, seed: k.seed, flush: false, quick: true });
   if (ok) recordSeed(k.map, k.seed);

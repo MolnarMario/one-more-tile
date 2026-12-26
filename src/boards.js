@@ -24,8 +24,9 @@ function nextLoad(){
 }
 // is the board on screen a finished one of the player's own (stored or not)?
 function boardHome(){ return !!BOARD && !BOARD.building && (BOARD.owner === 'solo' || BOARD.owner === 'none'); }
-// the tier to open things at when no board of the player's own says otherwise
-function prefDiff(){ const d = lsGet(DIFF_KEY); return DIFF[d] ? d : difficulty; }
+// the tier to open things at when no board of the player's own says otherwise (never
+// the one in play now: that may be a host's)
+function prefDiff(){ const d = lsGet(DIFF_KEY); return DIFF[d] ? d : 'medium'; }
 function hideLoader(){
   GEN.active = false; document.body.classList.remove('generating');
   document.getElementById('loader').classList.add('done');
@@ -175,6 +176,8 @@ async function openBoard(o){
     await shown;
     if (!live()) return false;
     dropLoad = null;
+    // another tab may have saved work on a patch of another shape while this one was built
+    if (wantedPics(o, seed, diff).some((v, k) => v !== picTier[k])) return openBoard(Object.assign({}, o, { flush: false, quick: true }));
     placeBoard(o, owner);
     switching = 0;
   } catch (e) {

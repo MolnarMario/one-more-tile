@@ -139,6 +139,31 @@ journey('save: closing one tab never holds up another', async env => {
   }
   env.note = 'lock free after ' + Math.round(slowest) + ' ms at most';
 });
+const HOLD = "T.block = key => new Promise(ready => navigator.locks.request('proverbs2:' + key, () => { ready(); return new Promise(r => { T.letGo = r; }); }));";
+journey('save: a journal that grows while it is folded in', async env => {
+  const a = await settled(env, 'player'), b = await a.player.tab(); await b.solo('zenitsu');
+  const [one, two, state] = await b.ev("(() => { const shot = () => { writeJournal(BOARD); return JSON.stringify(Object.assign(JSON.parse(lsGet(journalKey(BOARD))), { tab: 'gone', at: 1 })); }; T.stitch(2, 50); const x = shot(); T.stitch(3, 80); const y = shot(), s = captureBoard().state; clearTimeout(saveTimer); dropJournal(BOARD); BOARD.saved = BOARD.edits; return [x, y, s]; })()");
+  await b.close();
+  await a.ev(HOLD + " T.jk = JOURNAL_PREFIX + 'gone|' + BOARD.key; (async () => { await T.block(BOARD.key); localStorage.setItem(T.jk, " + JSON.stringify(one) + "); T.folding = recoverPending(BOARD.key); await T.sleep(300); localStorage.setItem(T.jk, " + JSON.stringify(two) + "); T.letGo(); await T.folding; })()");
+  eq((await a.ev("T.slot('zenitsu', 12345)")).state, state, 'the last edits are the ones kept');
+});
+journey('save: nothing is stitched under a restore', async env => {
+  const p = await settled(env, 'player'), old = (await p.dump()).state; await p.ev('resetGame()'); await p.ev('T.stitch(3, 40), 0'); ok((await p.settle()).ok, 'saved');
+  const key = await p.ev("listKept('zenitsu').find(k => unpackRec(k.rec).state === " + JSON.stringify(old) + ").key"), now = (await p.dump()).state;
+  await p.ev(HOLD + ' T.block(BOARD.key).then(() => { T.done = restoreKept(' + JSON.stringify(key) + '); return T.sleep(300); })'); await p.ev('T.stitch(4, 90), 0'); eq((await p.dump()).state, now, 'the board waits');
+  await p.ev('T.letGo(), 0'); eq(await p.ev('T.done'), true, 'restored'); eq((await p.dump()).state, old, 'the version asked for'); await p.ev('T.stitch(1, 90), 0'); ok((await p.settle()).ok, 'and play goes on');
+});
+journey('save: another tab reshapes a patch while this one loads', async env => {
+  const p = await settled(env, 'player'), rec = await p.ev("T.slot('zenitsu', 12345)"), c = await p.ev('PICROSS[0].cells[0]'), was = rec.pic; const pic = (was[0] === '0' ? '1' : '0') + was.slice(1), state = rec.state.slice(0, c) + '1' + rec.state.slice(c + 1);
+  await p.solo('castle'); await p.ev("T.opening = openBoard({ map: 'zenitsu', seed: 12345 }), 0"); await p.until('!BOARD && GEN.active', 8000, 'the load');
+  await p.ev("localStorage.setItem('proverbs2-zenitsu-s12345-v3', " + JSON.stringify(state) + "); localStorage.setItem('proverbs2-zenitsu-s12345-v3-pic', '" + pic + "'), 0"); eq(await p.ev('T.opening'), true, 'it opens');
+  eq(await p.ev('[picTier[0], state[' + c + ']]'), [+pic[0], 1], 'the patch has the shape its marks were made on'); await p.ev('T.stitch(1, 90), 0'); ok((await p.settle()).ok, 'saved'); eq((await p.ev("T.slot('zenitsu', 12345)")).pic, pic, 'and keeps it');
+});
+journey('save: closing at once when nothing can be stored', async env => {
+  const p = await settled(env, 'player'), ask = "(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; })()";
+  eq(await p.ev('T.stitch(1, 40), ' + ask), false, 'the journal has it: no question'); ok((await p.settle()).ok, 'saved');
+  await p.ev('window.__set = Storage.prototype.setItem; 0'); eq(await p.ev("Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }, T.stitch(1, 60), " + ask), true, 'the player is asked first'); await p.ev('Storage.prototype.setItem = __set, 0'); ok((await p.settle()).ok, 'saved after all');
+});
 journey('save: a write that stops half way', async env => {
   const p = await settled(env, 'player'), before = await progress(p);
   await p.ev("window.__set = Storage.prototype.setItem; window.n = 0; Storage.prototype.setItem = function (k, v) { if (/-v3-pic$/.test(k) && n++ < 1) throw new DOMException('full', 'QuotaExceededError'); return __set.call(this, k, v); }; T.stitch(6), 0");
@@ -362,6 +387,15 @@ journey('co-op: conflicting marks end the same everywhere', async env => {
   await Promise.all(all.map((p, n) => p.ev(`(async () => { let s = ${n + 1}; for (let q = 0; q < 60; q++) { s = s * 16807 % 2147483647; const c = 200 + s % 60; if (zoneOf[c] < 0) T.put(c, s % 3); if (q % 9 === 8) undo(players[0]); if (q % 25 === 24) clearErrors(); await T.sleep(5); } })()`)));
   await quiet(); await same(h, a, 'after a scramble, a'); await same(h, b, 'after a scramble, b');
 });
+journey('co-op: the host takes the version of another tab', async env => {
+  const h = await env.player('host').tab(), a = await env.player('a').tab(); await h.solo('castle'); await h.ev('T.stitch(5), 0'); ok((await h.settle()).ok, 'saved'); const h2 = await h.player.tab(); await h2.solo('castle');
+  await host(h); await join(a); await h2.ev('T.stitch(3, 60), 0'); ok((await h2.settle()).ok, 'the other tab saves'); await h.ev('T.stitch(2, 90), 0'); eq((await h.settle()).why, 'conflict', 'a clash');
+  await h.ev('resolveConflict(false)'); eq((await h.dump()).state, (await h2.dump()).state, 'the host shows it'); await a.until('T.dump().state === ' + JSON.stringify((await h.dump()).state), 8000, 'the guest to show it too');
+  const i = await a.ev('T.free(1, 40)[0]'); await a.ev('T.put(' + i + ', 1), 0'); await h.until('state[' + i + '] === 1', 5000, 'and play goes on'); await h.ev('T.stitch(1, 70), 0'); await a.until('coRev === ' + await h.ev('coRev'), 5000); await same(h, a, 'both alike');
+});
+journey('co-op: joining from the menu keeps the usual difficulty', async env => {
+  const h = await env.player('host').tab(), a = await env.player('a').tab(); await h.solo('castle'); await h.ev("setDifficulty('hard')"); await host(h); await join(a); eq(await a.ev('difficulty'), 'hard', 'the host’s tier'); await a.ev('leaveOnline()'); eq(await a.ev('difficulty'), 'medium', 'and back');
+});
 journey('co-op: a guest who leaves is gone for everyone', async env => {
   const h = await env.player('host').tab(), a = await env.player('a').tab(), b = await env.player('b').tab();
   await h.solo('castle'); await host(h, 2); await join(a); await join(b); const id = env.bus.idOf(b);
@@ -502,6 +536,14 @@ journey('timing: play time outlives other tabs and a closed page', async env => 
   await a.ev('timerStart -= 120000; withLock = () => new Promise(() => {}); 0'); await a.reload(); await a.until("!lsKeys(JOURNAL_PREFIX).length", 8000, 'the journal to be folded in'); const t2 = await stored(a);
   ok(t2 >= t1 + 120000 && t2 < t1 + 140000, 'two more minutes: ' + t1 + ' -> ' + t2); eq((await a.ev("T.slot('zenitsu', 12345)")).state, marks1, 'and the same marks');
   await a.solo('zenitsu'); await a.reload(); await wait(1500); eq(await stored(a), t2, 'nothing is counted twice');
+});
+journey('input: dialogs that are closed, stacked or scrolled', async env => {
+  const p = await env.player('p').tab(), open = "dialogEls.filter(e => !e.classList.contains('show') && !e.inert).map(e => e.id)";
+  eq(await p.ev(open), [], 'closed dialogs cannot be reached from the start');
+  await p.ev("chosenPad = { connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) }, menuOpenGrid('solo'), pollPad(players[0], chosenPad, 1), menuEl.scrollTop = 400, 0"); const y = await p.ev('menuEl.scrollTop'); ok(y > 50, 'the grid scrolls: ' + y);
+  await p.ev('pollPad(players[0], chosenPad, 20), pollPad(players[0], chosenPad, 40), 0'); eq(await p.ev('menuEl.scrollTop'), y, 'an idle controller leaves the page where it is');
+  await p.solo('castle'); await p.ev("document.getElementById('shareModal').classList.add('show'); T.asked = lockPrompt('days-gone-by', null); T.sleep(150)"); eq(await p.ev("[topDialog().id, document.getElementById('unlockModal').inert, document.getElementById('shareModal').inert]"), ['unlockModal', false, true], 'the access code is asked in front of Share');
+  await p.ev('lockClose(false); T.sleep(50)'); eq(await p.ev("[topDialog().id, document.getElementById('shareModal').inert]"), ['shareModal', false], 'Share comes back'); await p.ev("document.getElementById('shareModal').classList.remove('show'); T.sleep(50)"); eq(await p.ev(open), [], 'and none can be reached once closed');
 });
 journey('input: a controller starts from where the player is', async env => {
   const p = await env.player('p').tab(); await p.ev("T.pad = (b, ax) => { const gp = { connected: true, axes: [ax || 0, 0, 0, 0], buttons: Array.from({ length: 17 }, (_, k) => ({ pressed: k === b, value: 0 })) }; players[0].padPrev = []; pollPad(players[0], gp, performance.now()); }, players[0].padActive = true, 0");

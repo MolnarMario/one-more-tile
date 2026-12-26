@@ -1097,30 +1097,6 @@ function drawIconOnCanvas(cx, name, x, y, size, col){
   </div>
 </div>
 
-<!-- access code for a locked canvas (see LOCKED / unlockMap). Static markup: the
-     .overlay scrim listener is wired once at parse time. -->
-<div class="overlay" id="unlockModal">
-  <div class="card" style="max-width:380px">
-    <h2><i class="ic" data-ic="lock"></i> <span id="unlockName">Private canvas</span></h2>
-    <p>This canvas is private. Enter its access code to open it.</p>
-    <form id="unlockForm" autocomplete="off" onsubmit="return false">
-      <input type="password" id="unlockInput" inputmode="numeric" autocomplete="off" maxlength="32"
-        placeholder="Access code" aria-label="Access code" spellcheck="false"
-        style="width:220px;max-width:100%;text-align:center;letter-spacing:4px;font-size:18px;
-        background:rgba(255,255,255,.8);border:1px solid var(--panel-border);border-radius:8px;
-        padding:8px 10px;color:var(--text);margin-bottom:10px;font-family:ui-monospace,monospace">
-      <div id="unlockMsg" role="status" aria-live="polite" style="min-height:20px;font-size:13px;margin-bottom:10px;color:var(--muted)"></div>
-      <label style="display:flex;gap:8px;align-items:center;justify-content:center;font-size:13px;color:var(--muted);margin-bottom:16px;cursor:pointer">
-        <input type="checkbox" id="unlockRemember" checked> Remember on this device
-      </label>
-      <div class="btns">
-        <button class="primary" type="submit" id="btnUnlockOk">Unlock</button>
-        <button type="button" id="btnUnlockCancel">Cancel</button>
-      </div>
-    </form>
-  </div>
-</div>
-
 <div class="overlay" id="solveModal">
   <div class="card">
     <h2>Let the needle work itself?</h2>
@@ -1368,6 +1344,31 @@ function drawIconOnCanvas(cx, name, x, y, size, col){
     </div>
   </div>
 </div>
+<!-- access code for a locked canvas (see LOCKED / unlockMap). Static markup: the
+     .overlay scrim listener is wired once at parse time. After the dialogs that can ask for it, so that it
+     is in front of them. -->
+<div class="overlay" id="unlockModal">
+  <div class="card" style="max-width:380px">
+    <h2><i class="ic" data-ic="lock"></i> <span id="unlockName">Private canvas</span></h2>
+    <p>This canvas is private. Enter its access code to open it.</p>
+    <form id="unlockForm" autocomplete="off" onsubmit="return false">
+      <input type="password" id="unlockInput" inputmode="numeric" autocomplete="off" maxlength="32"
+        placeholder="Access code" aria-label="Access code" spellcheck="false"
+        style="width:220px;max-width:100%;text-align:center;letter-spacing:4px;font-size:18px;
+        background:rgba(255,255,255,.8);border:1px solid var(--panel-border);border-radius:8px;
+        padding:8px 10px;color:var(--text);margin-bottom:10px;font-family:ui-monospace,monospace">
+      <div id="unlockMsg" role="status" aria-live="polite" style="min-height:20px;font-size:13px;margin-bottom:10px;color:var(--muted)"></div>
+      <label style="display:flex;gap:8px;align-items:center;justify-content:center;font-size:13px;color:var(--muted);margin-bottom:16px;cursor:pointer">
+        <input type="checkbox" id="unlockRemember" checked> Remember on this device
+      </label>
+      <div class="btns">
+        <button class="primary" type="submit" id="btnUnlockOk">Unlock</button>
+        <button type="button" id="btnUnlockCancel">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="overlay" id="saveModal">
   <div class="card">
     <h2><i class="ic" data-ic="save"></i> Your latest stitches are not saved yet</h2>
@@ -5610,7 +5611,9 @@ async function recoverPending(onlyKey){
     if (!j || !j.key || (onlyKey && j.key !== onlyKey)) continue;
     try {
       await whenTabGone(j.tab, j.at, () => withLock(j.key, () => {
-        if (lsGet(jk) === null) return;                       // another page got here first
+        // as it is now: the page may have written more while we waited for it to go
+        try { j = JSON.parse(lsGet(jk)); } catch (e) { return; }
+        if (!j || !j.key) return;                             // another page got here first
         const rec = unpackRec(j.rec);
         if (j.rec && (!rec || rec.state === null)) return;
         const cur = readSlot(j.key);
@@ -5702,7 +5705,7 @@ function watchJournal(jk, tries){
 }
 addEventListener('storage', e => { if (e.key && e.newValue && e.key.startsWith(JOURNAL_PREFIX) && BOARD && e.key.endsWith('|' + BOARD.key)) watchJournal(e.key, 15); });
 addEventListener('beforeunload', e => {
-  if (BOARD && BOARD.trouble && boardDirty(BOARD) && !writeJournal(BOARD)) { e.preventDefault(); e.returnValue = ''; }
+  if (BOARD && boardDirty(BOARD) && !writeJournal(BOARD)) { e.preventDefault(); e.returnValue = ''; }
 });
 
 // ---------- the play clock ----------
@@ -5768,6 +5771,10 @@ async function resolveConflict(mine){
   dropJournal(b); clearSaveTrouble(b); closeSaveTrouble(); saveRetry = null;
   // show the version that won before going on with whatever the conflict interrupted
   if (!mine && !(await openBoard({ map: b.map, seed: b.seed, flush: false, quick: true }))) return;
+  if (!mine && online && onlineRole === 'host') {      // the guests are still looking at the other version
+    for (const k in peerStacks) delete peerStacks[k];
+    for (const pid of peerIds()) sendSnapshot(pid);
+  }
   if (next) next();
 }
 document.getElementById('saveNote').onclick = () => askSaveTrouble(BOARD && BOARD.trouble, null);
@@ -5890,10 +5897,15 @@ async function restoreKept(keptKey){
   try { k = JSON.parse(lsGet(keptKey)); } catch (e) {}
   const rec = k && unpackRec(k.rec);
   if (!rec || k.map !== currentMap || rec.state === null || rec.state.length !== N) { toast('That copy could not be read.', true); return false; }
+  // from here the board takes no more edits: they would be on the version that goes
+  const token = nextLoad(), live = () => token === loadToken, free = () => { if (live()) switching = 0; };
+  switching = token;
   const f = await flushSave();
-  if (!f.ok) { askSaveTrouble(f, () => restoreKept(keptKey)); return false; }
+  if (!live()) return false;
+  if (!f.ok) { free(); askSaveTrouble(f, () => restoreKept(keptKey)); return false; }
   const key = saveKeyFor(k.map, k.seed);
   const r = await withLock(key, () => {
+    if (!live()) return { ok: false, why: 'busy' };      // the player went somewhere else meanwhile
     const cur = readSlot(key);
     if (recHasMarks(cur)) { const c = keepCopy(k.map, k.seed, cur, 'Before restoring a copy'); if (!c.ok) return c; }
     const next = {
@@ -5903,7 +5915,8 @@ async function restoreKept(keptKey){
     };
     return putSlot(key, next);
   }).catch(error => ({ ok: false, why: 'write', error }));
-  if (!r.ok) { toast('Could not restore that copy. Your current progress is unchanged.', true); return false; }
+  if (!r.ok) { free(); toast('Could not restore that copy. Your current progress is unchanged.', true); return false; }
+  if (!live()) return false;
   document.getElementById('shareModal').classList.remove('show');
   const ok = await openBoard({ map: k.map, seed: k.seed, flush: false, quick: true });
   if (ok) recordSeed(k.map, k.seed);
@@ -6613,8 +6626,9 @@ function nextLoad(){
 }
 // is the board on screen a finished one of the player's own (stored or not)?
 function boardHome(){ return !!BOARD && !BOARD.building && (BOARD.owner === 'solo' || BOARD.owner === 'none'); }
-// the tier to open things at when no board of the player's own says otherwise
-function prefDiff(){ const d = lsGet(DIFF_KEY); return DIFF[d] ? d : difficulty; }
+// the tier to open things at when no board of the player's own says otherwise (never
+// the one in play now: that may be a host's)
+function prefDiff(){ const d = lsGet(DIFF_KEY); return DIFF[d] ? d : 'medium'; }
 function hideLoader(){
   GEN.active = false; document.body.classList.remove('generating');
   document.getElementById('loader').classList.add('done');
@@ -6764,6 +6778,8 @@ async function openBoard(o){
     await shown;
     if (!live()) return false;
     dropLoad = null;
+    // another tab may have saved work on a patch of another shape while this one was built
+    if (wantedPics(o, seed, diff).some((v, k) => v !== picTier[k])) return openBoard(Object.assign({}, o, { flush: false, quick: true }));
     placeBoard(o, owner);
     switching = 0;
   } catch (e) {
@@ -7457,7 +7473,11 @@ function pollPad(pl, gp, now){
     }
     padMoveFocus(pl, btns, gp, pressed, now);
     const idx = Math.max(0, Math.min(btns.length - 1, pl._focusIdx || 0));
-    if (btns.length) { paintFocus(btns, idx); if (isMenu) btns[idx].scrollIntoView({ block: 'nearest' }); }
+    if (btns.length) {
+      paintFocus(btns, idx);
+      if (isMenu && pl._focusShown !== btns[idx]) btns[idx].scrollIntoView({ block: 'nearest' });   // only when it moves: the page may be scrolled by hand
+      pl._focusShown = btns[idx];
+    }
     if (edge(padMap.light))     { if (btns[idx]) btns[idx].click(); }
     else if (edge(padMap.dark)) { if (isMenu) menuEscape(); else if (btns.length) btns[btns.length - 1].click(); }
     pl.padPrev = pressed;
@@ -9059,13 +9079,15 @@ for (const d of dialogEls) {
 function focusables(el){ return [...el.querySelectorAll('button, input, select, textarea, [tabindex]')].filter(b => b.offsetParent !== null && !b.disabled); }
 function syncDialogs(){
   const top = topDialog(), now = dialogStack.length ? dialogStack[dialogStack.length - 1].el : null;
+  // a closed dialog is only transparent: Tab must not find its buttons
+  for (const el of document.body.children)
+    if (LIVE_IDS.indexOf(el.id) < 0) el.inert = el !== top && (!!top || dialogEls.indexOf(el) >= 0);
   if (top === now) return;
   if (top) {                  // a stroke or pan still under way must not go on beneath it
     for (const pl of players) pl.drag = null;
     dropTouch();
     cvs.classList.remove('panning');
   }
-  for (const el of document.body.children) if (LIVE_IDS.indexOf(el.id) < 0) el.inert = !!top && el !== top;
   const depth = dialogStack.findIndex(d => d.el === top);
   if (top && depth < 0) {
     while (dialogStack.length && !dialogStack[dialogStack.length - 1].el.classList.contains('show')) dialogStack.pop();
@@ -9086,6 +9108,7 @@ document.addEventListener('focusin', e => { syncDialogs.last = e.target; });
 {
   const mo = new MutationObserver(syncDialogs);
   for (const el of [...dialogEls, menuEl]) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+  syncDialogs();
 }
 // a mouse click on a toolbar button hands the keyboard back to the board, so Space
 // pans and Enter does not press the same button again
