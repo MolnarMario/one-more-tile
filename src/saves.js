@@ -44,55 +44,46 @@ let lockChain = Promise.resolve();
 const lockWait = ms => new Promise(r => setTimeout(r, ms));
 // A lock alone is not enough. Browsers hand it to the next tab at once, but pass
 // localStorage changes between tabs on another road, so that tab can still read what
-// was there BEFORE the last holder wrote. So every holder leaves a fresh mark in
-// localStorage as its last write, and records it in IndexedDB, whose transactions are
-// in order across tabs. The next holder looks up the mark there and waits until it
-// can see it: changes arrive in order, so everything written before it is there too.
-// Without IndexedDB, the holder keeps the lock a little longer instead.
+// was there BEFORE the last holder wrote. So every holder numbers its writes: the
+// number goes into localStorage as its last write, and into the name of a second lock
+// that it keeps ("mark"). Locks are always up to date in every tab, so the next holder
+// reads the highest number there and waits until localStorage has caught up with it:
+// changes arrive in order, so everything written before the number is there too.
 const SYNC_PREFIX = 'proverbs2-sync-';
-const SYNC_HOLD_MS = 150, SYNC_WAIT_MS = 1500;
-let syncDB = null;
-const within = (p, ms) => Promise.race([p, lockWait(ms).then(() => null)]);
-function openSyncDB(){
-  return syncDB || (syncDB = within(new Promise(res => {
-    try {
-      const rq = indexedDB.open('proverbs2-sync', 1);
-      rq.onupgradeneeded = () => rq.result.createObjectStore('marks');
-      rq.onsuccess = () => { const db = rq.result; db.onversionchange = db.onclose = () => { syncDB = null; try { db.close(); } catch (e) {} }; res(db); };
-      rq.onerror = rq.onblocked = () => res(null);
-    } catch (e) { res(null); }
-  }), 2000));
+const SYNC_HOLD_MS = 150, SYNC_WAIT_MS = 5000;
+const myMarks = {};                // name -> lets go of the mark this tab holds for it
+const markLock = name => 'proverbs2:mark:' + name + '#';
+const seenMark = name => parseInt(lsGet(SYNC_PREFIX + name), 10) || 0;
+async function lastMark(name){
+  const pre = markLock(name);
+  let top = 0;
+  for (const l of (await navigator.locks.query()).held || []) if (l.name.startsWith(pre)) top = Math.max(top, parseInt(l.name.slice(pre.length), 10) || 0);
+  return top;
 }
-// resolves to { v } once the transaction is complete, or null if it failed
-async function syncMark(name, put){
-  const db = await openSyncDB();
-  if (!db) return null;
-  return within(new Promise(res => {
-    try {
-      const tx = db.transaction('marks', put === undefined ? 'readonly' : 'readwrite'), st = tx.objectStore('marks');
-      const rq = put === undefined ? st.get(name) : st.put(put, name);
-      tx.oncomplete = () => res({ v: rq.result });
-      tx.onerror = tx.onabort = () => res(null);
-    } catch (e) { syncDB = null; res(null); }
-  }), 1000);
-}
-// with the lock held: wait until this tab sees all that the last holder wrote
+// with the lock held: wait until this tab sees all that the last holder wrote.
+// Returns the last number used.
 async function seeLastWrites(name){
-  const m = await syncMark(name), want = m && m.v;
-  if (!want || lsGet(SYNC_PREFIX + name) === want) return;
-  let seen = null;
-  const arrived = new Promise(r => { seen = () => { if (lsGet(SYNC_PREFIX + name) === want) r(); }; });
-  addEventListener('storage', seen);
-  seen();                          // it may have come in between
-  await within(arrived, SYNC_WAIT_MS);
-  removeEventListener('storage', seen);
+  const want = await lastMark(name).catch(() => 0);
+  if (seenMark(name) < want) {
+    let seen = null;
+    const arrived = new Promise(r => { seen = () => { if (seenMark(name) >= want) r(); }; });
+    addEventListener('storage', seen);
+    seen();                        // it may have come in between
+    await Promise.race([arrived, lockWait(SYNC_WAIT_MS)]);   // the end of it only if the site's data was wiped
+    removeEventListener('storage', seen);
+  }
+  return Math.max(want, seenMark(name));
 }
-// …and before letting go: leave the mark the next holder will look for
-async function markWrites(name){
-  const mark = TAB_ID + '.' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+// …and before letting go: leave the number the next holder will look for
+async function markWrites(name, n){
   let left = false;
-  try { localStorage.setItem(SYNC_PREFIX + name, mark); left = lsGet(SYNC_PREFIX + name) === mark; } catch (e) {}
-  if (!(await syncMark(name, left ? mark : '')) || !left) await lockWait(SYNC_HOLD_MS);
+  try { localStorage.setItem(SYNC_PREFIX + name, String(n)); left = seenMark(name) === n; } catch (e) {}
+  if (!left) { await lockWait(SYNC_HOLD_MS); return; }
+  const before = myMarks[name];
+  await new Promise((res, rej) => {
+    navigator.locks.request(markLock(name) + n, () => { res(); return new Promise(r => { myMarks[name] = r; }); }).catch(rej);
+  });
+  if (before) before();
 }
 // Run the synchronous `fn` while no other tab is inside the same name, on storage as
 // the last one left it. Resolves to fn's result, or { ok:false, why:'busy' } if the
@@ -103,9 +94,9 @@ async function withLock(name, fn){
     try {
       const opts = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? { signal: AbortSignal.timeout(8000) } : {};
       return await navigator.locks.request('proverbs2:' + name, opts, async () => {
-        await seeLastWrites(name);
+        const n = await seeLastWrites(name);
         ran = true;
-        try { return fn(); } finally { await markWrites(name); }
+        try { return fn(); } finally { await markWrites(name, n + 1).catch(() => lockWait(SYNC_HOLD_MS)); }
       });
     } catch (e) {
       if (ran) throw e;
@@ -117,8 +108,9 @@ async function withLock(name, fn){
   lockChain = p.catch(() => {});
   return p;
 }
-// Fallback where Web Locks do not exist: a short lease in localStorage, claimed,
-// then confirmed after a pause long enough for a competing claim to show.
+// Fallback where Web Locks do not exist (browsers from before 2022): a short lease in
+// localStorage, claimed, then confirmed after a pause for a competing claim to show,
+// and kept for another so that the writes arrive. Pauses, so good odds, not certainty.
 async function leaseLock(name, fn){
   const k = 'proverbs2-lock-' + name;
   for (let tries = 0; tries < 120; tries++) {
@@ -127,10 +119,9 @@ async function leaseLock(name, fn){
     if (!held || !(held.until > Date.now()) || held.until > Date.now() + 10000) {
       const mine = JSON.stringify({ tab: TAB_ID, n: tries, until: Date.now() + 8000 });
       try { localStorage.setItem(k, mine); } catch (e) { return fn(); }   // storage refuses writes: fn's own write will report it
-      await lockWait(35);
+      await lockWait(100);
       if (lsGet(k) === mine) {
-        await seeLastWrites(name);
-        try { return fn(); } finally { await markWrites(name); try { localStorage.removeItem(k); } catch (e) {} }
+        try { return fn(); } finally { await lockWait(SYNC_HOLD_MS); try { localStorage.removeItem(k); } catch (e) {} }
       }
     }
     await lockWait(25 + Math.random() * 25);

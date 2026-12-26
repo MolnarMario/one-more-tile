@@ -300,8 +300,8 @@ progress, _pct, _hdr}`.
     none), and only if storage still holds what this board was read from (`base`). Otherwise it is a
     conflict: both versions are kept and the player chooses (`resolveConflict`).
   - ⚠ **A lock does not make `localStorage` fresh**: browsers can grant it before the last holder's
-    writes are visible in the next tab. `withLock()` therefore ends with a mark (`markWrites`, recorded
-    in IndexedDB `proverbs2-sync`) and starts by waiting until that mark can be seen (`seeLastWrites`).
+    writes are visible in the next tab. `withLock()` therefore ends with a numbered mark (`markWrites`, also held
+    as a lock of its own) and starts by waiting until that number can be seen (`seeLastWrites`).
     Never take a `navigator.locks` lock around storage without it.
   - `putSlot()` writes a whole record, reads it back, and restores the old one if any part fails.
     `flushSave()` waits for the outcome; `scheduleSave()` debounces onto it (400 ms). A failure shows
