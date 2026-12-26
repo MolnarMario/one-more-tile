@@ -3,6 +3,19 @@
 What changed in **One More Tile** for the people playing it, newest first.
 [CHANGELOG.md](CHANGELOG.md) has the full technical record of each version.
 
+## [0.38.0] 2026-12-27: Safer saves, steadier online play
+
+- Playing the same canvas in two tabs no longer loses stitches: if both changed
+  it, you choose which version to keep.
+- The game tells you when your progress could not be saved, and lets you try
+  again or save it to a file.
+- Resetting, importing or keeping a friend's board first keeps a copy of what you
+  had. Find it under ⋯ → Share → Earlier versions.
+- Online co-op boards stay in step, and races start and end together. Everyone in
+  a session needs this version: reload the page if a friend can't join.
+- You can play with the keyboard, and pinching to zoom no longer leaves a mark.
+- Options can skip the weaving animation.
+
 ## [0.36.0] 2026-12-18: HammerTime
 
 - A new canvas, **HammerTime 🔨**: 34 regions, plus 8 sudoku and 8 picross
