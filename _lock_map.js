@@ -23,7 +23,7 @@
  * anywhere. Nothing else in this repo should hold it either.
  *
  * --check decrypts the shipped locked/<id>.js with LOCK_PIN and asserts it equals
- * what <dir> holds — run it whenever either side changes.
+ * what <dir> holds, and that it was baked at the GEN_COMPAT index.html is at — run it whenever either side changes.
  * ==========================================================================*/
 'use strict';
 const fs = require('fs');
@@ -32,12 +32,12 @@ const vm = require('vm');
 const crypto = require('crypto');
 const lib = require('./_map_lib.js');
 
-const ROOT = __dirname;
 const ITER = 600000;          // OWASP 2023 floor for PBKDF2-HMAC-SHA256
 const args = process.argv.slice(2);
 const opt = k => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : undefined; };
 const flag = k => args.includes('--' + k);
-const id = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1] === '--from'));
+const ROOT = path.resolve(opt('root') || __dirname);   // --root: another copy of the game (used by _check_tools.js)
+const id = args.find((a, i) => !a.startsWith('--') && !(i > 0 && /^--(from|root)$/.test(args[i - 1])));
 const from = opt('from');
 const die = m => { console.error('! ' + m); process.exit(1); };
 if (!id || !lib.ID_RE.test(id) || !from) die('usage: LOCK_PIN=<code> node _lock_map.js <id> --from <dir> [--check]');
@@ -111,6 +111,8 @@ if (flag('check')){
   let got;
   try { got = open(readShipped(OUT)); } catch (e) { die('cannot decrypt ' + path.relative(ROOT, OUT) + ' with LOCK_PIN (' + e.message + ')'); }
   if (JSON.stringify(got) !== want) die(path.relative(ROOT, OUT) + ' decrypts, but does not match ' + from);
+  const gen = lib.constNum(lib.toLF(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')), 'GEN_COMPAT');
+  for (const part of ['sol', 'clue']) if (got[part].compat !== gen) die(path.relative(ROOT, OUT) + ': its ' + part + ' was baked at GEN_COMPAT ' + got[part].compat + ', the game is at ' + gen + ' — re-bake and re-seal it');
   console.log('✓ ' + path.relative(ROOT, OUT) + ' decrypts with LOCK_PIN and equals the plain-text release in ' + from);
   process.exit(0);
 }

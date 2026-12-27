@@ -1,8 +1,10 @@
 // Build region-map.html: a standalone inspector that reuses index.html's EXACT
 // generation code (so region ids match the game), then draws each map's art
-// with region borders + id labels. Dev tool — run: node _build_inspector.js
+// with region borders + id labels. Dev tool — run: node _build_inspector.js [outDir]
+// (node _check_tools.js builds it somewhere temporary and compares it with the game)
 'use strict';
 const fs = require('fs');
+const path = require('path');
 const html = fs.readFileSync('index.html', 'utf8');
 
 function between(startMarker, endMarker, inclusiveStart) {
@@ -18,6 +20,11 @@ function between(startMarker, endMarker, inclusiveStart) {
 // images, dims, MAPS, mulberry32, plots, growRegions, buildLayout, data arrays.
 // (No DOM refs and no side effects before this point.)
 const blockA = between("'use strict';", '// ---------- canvas / view ----------', false);
+// The shipped partitions of the maps that derive theirs. Without them the page would
+// flood the borders again from this browser's own downscaled picture, and could show
+// other region ids than the game uses.
+const blockD = between('/* BAKED_LAYOUT:BEGIN */', '/* BAKED_LAYOUT:END */', false) +
+  'function bakedLayout(id){ const L = BAKED_LAYOUT[id || currentMap]; return L && L.gw === GW && L.gh === GH ? L : null; }\n';
 // Block B: the self-contained sampleImage() (art colours + edge map + sol)
 const blockB = between('function sampleImage(image){', 'function weaveTexture(){', true);
 
@@ -25,10 +32,19 @@ const render = `
 // ---- inspector ----
 const CELL = 12;
 function lbl(cx, t, x, y, size, fill){ cx.font='bold '+size+'px system-ui,sans-serif'; cx.textAlign='center'; cx.textBaseline='middle'; cx.lineWidth=4; cx.strokeStyle='rgba(0,0,0,.95)'; cx.strokeText(t,x,y); cx.fillStyle=fill; cx.fillText(t,x,y); }
+const INSPECTED = [];   // what was drawn, for _check_tools.js
+function note(map, text){
+  const sec=document.createElement('div'), h=document.createElement('h2');
+  h.textContent = map.name + '  —  ' + text; sec.appendChild(h); document.getElementById('out').appendChild(sec);
+  INSPECTED.push({ id: map.id, note: text });
+}
 function renderMap(map){
+  if (!map.src) { note(map, 'private canvas: its picture and regions are sealed, so there is nothing to show'); return Promise.resolve(); }
   return new Promise(res => {
     const im = new Image();
-    im.onload = () => {
+    im.onerror = () => { note(map, 'its picture could not be loaded'); res(); };
+    im.onload = () => { try { draw(); } catch (e) { note(map, 'failed: ' + e.message); } res(); };
+    const draw = () => {
       currentMap = map.id; SEED = map.seed;
       dimsForImage(im, map); sampleImage(im); buildLayout();
       const cv = document.createElement('canvas'); cv.width = GW*CELL; cv.height = GH*CELL;
@@ -66,12 +82,12 @@ function renderMap(map){
       const wrap=document.createElement('div'); wrap.className='wrap'; wrap.appendChild(cv);
       const s=document.createElement('div'); s.className='summary'; s.innerHTML = summ;
       sec.appendChild(h); sec.appendChild(wrap); sec.appendChild(s); document.getElementById('out').appendChild(sec);
-      res();
+      INSPECTED.push({ id: map.id, gw: GW, gh: GH, regions: Array.from(regionOf.subarray(0, N)).join(), zones: ZONES.map(z => [z.x, z.y, z.n, z.attached].join()), picross: PICROSS.map(p => [p.x, p.y, p.n, p.attached].join()) });
     };
     im.src = map.src;
   });
 }
-(async () => { for (const m of MAPS) await renderMap(m); })();
+(async () => { for (const m of MAPS) await renderMap(m); INSPECTED.done = true; })();
 `;
 
 const out = `<!doctype html><html><head><meta charset="utf-8"><title>Region inspector</title>
@@ -90,9 +106,11 @@ const out = `<!doctype html><html><head><meta charset="utf-8"><title>Region insp
 <script>
 'use strict';
 ${blockA}
+${blockD}
 ${blockB}
 ${render}
 </script></body></html>`;
 
-fs.writeFileSync('region-map.html', out);
-console.log('wrote region-map.html  (' + out.length + ' bytes; blockA ' + blockA.length + ', blockB ' + blockB.length + ')');
+const file = path.join(process.argv[2] || '.', 'region-map.html');
+fs.writeFileSync(file, out);
+console.log('wrote ' + file + '  (' + out.length + ' bytes; blockA ' + blockA.length + ', blockB ' + blockB.length + ')');

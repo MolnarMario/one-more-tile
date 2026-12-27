@@ -44,7 +44,7 @@ every board at every difficulty is checked to be solvable by logic alone.
 
 - **Regions follow the picture.** They are grown along the painting's own
   edges, so a finished region shows a boat or a face, not a random blob.
-- **Ten paintings**, each with its own autosaved progress and a play timer
+- **Eleven paintings**, each with its own autosaved progress and a play timer
   that remembers your time.
 - **Characters with something to say.** On character maps, finishing a
   region and its patches makes that character speak. Click the region again
@@ -79,11 +79,15 @@ every board at every difficulty is checked to be solvable by logic alone.
 
 ### Comfortable for hours
 
-- **Mouse, touch or gamepad**, with remappable buttons. Pan and zoom freely.
+- **Mouse, touch, keyboard or gamepad**, with remappable buttons. Pan and zoom freely.
 - **Recolour the whole interface**, adjust the music, set a default
   difficulty.
 - **Loads instantly.** Every canvas ships already generated, so the only wait
-  is a short animation of the puzzle being built.
+  is a short animation of the puzzle being built, and Options can skip that
+  too. Only a **New weave** is generated on your device, which takes longer on
+  the large canvases.
+- **Your progress is safe.** Two tabs, a full disk or a friend's board never
+  overwrite it silently, and earlier versions can be restored from ⋯ → Share.
 
 ## How to play
 
@@ -109,6 +113,7 @@ builds each one itself, which can take a while on the largest.
 | Left click / `A` | stitch light (toggle) · cycle sudoku digit up · replay a finished region's quote |
 | Right click / `B` | mark dark (toggle) · cycle sudoku digit down |
 | Drag | paint multiple tiles |
+| Arrow keys (`Tab` to the board first) | move from square to square, read out for screen readers · `Z` / `X`, digits and `Delete` act on it |
 | Wheel / `RB`·`LB` | zoom (works during the loading animation too) |
 | Middle-drag, space-drag / right stick | pan |
 | `Ctrl+Z` | undo |
@@ -212,9 +217,25 @@ node _headless.js smoke              # normal boot: menu grid + every map from i
 ```
 
 For `audit`/`bake`/`verifybake` each map gets its own headless Chrome, in parallel (`--jobs N`);
-`smoke` walks the maps one after another in a single Chrome (~5 s each). The exit code is the verdict.
+`smoke` opens every map from the menu on every tier, a few at a time in a single Chrome. A private map
+is reported as skipped unless `LOCK_PIN` holds its code. The exit code is the verdict.
+
+```sh
+node _journeys.js                    # saves, co-op, versus, undo, input and drawing, played through
+node _journeys.js --from <rev>       # …and saves made by playing that release
+node _check_tools.js                 # the generated dev tools and the bake / seal pipeline
+```
+
+These use throwaway browser profiles, made-up saves and no network.
+
 To drive a tab yourself, `node _dev_server.js` serves the page on `http://127.0.0.1:8923/` and
 catches `?bake=` payloads in `.scratch/bake/`.
+
+## Working on the game
+
+Most of the game is edited in `index.html`. The code that decides what happens to a player's progress
+lives in `src/` (saves, boards, co-op, versus); after editing it, `node _build_game.js` copies it into
+`index.html`, which stays a single file you can open from disk. `--check` tells whether they match.
 
 ## Dev tools (not shipped)
 
@@ -249,8 +270,9 @@ to `master` triggers the GitHub-managed "pages build and deployment" workflow. *
 at a time**, so avoid triggering concurrent deployments (empty re-trigger commits or explicit build
 requests) — they make the deploy job fail with *"Deployment failed, try again later."* One clean
 push per change; if a deploy flakes transiently, re-run *that* workflow run rather than pushing more.
-`APP_VERSION` (top of the `index.html` script, echoed bottom-right) tracks the shipped version and
-must match between online-multiplayer peers; keep it in sync with `CHANGELOG.md`.
+`APP_VERSION` (top of the `index.html` script, echoed bottom-right) tracks the shipped version; keep
+it in sync with `CHANGELOG.md`. Online players do not need the same version, only the same
+`BOARD_COMPAT`, which changes when the share format or the online protocol does.
 
 ## License
 

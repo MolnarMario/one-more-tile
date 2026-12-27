@@ -1,9 +1,10 @@
 // Build region-editor.html: an interactive region-authoring tool that reuses
 // index.html's EXACT generation code (so the board + region ids match the game),
 // then lets you draw region borders by hand and export a map-def to bake in.
-// Dev tool — run: node _build_editor.js
+// Dev tool — run: node _build_editor.js [outDir]
 'use strict';
 const fs = require('fs');
+const path = require('path');
 const html = fs.readFileSync('index.html', 'utf8');
 const editorJs = fs.readFileSync('_editor.src.js', 'utf8');
 
@@ -121,5 +122,6 @@ ${blockC}
 ${editorJs}
 </script></body></html>`;
 
-fs.writeFileSync('region-editor.html', out);
-console.log('wrote region-editor.html  (' + out.length + ' bytes; A ' + blockA.length + ', B ' + blockB.length + ', C ' + blockC.length + ', editor ' + editorJs.length + ')');
+const file = path.join(process.argv[2] || '.', 'region-editor.html');
+fs.writeFileSync(file, out);
+console.log('wrote ' + file + '  (' + out.length + ' bytes; A ' + blockA.length + ', B ' + blockB.length + ', C ' + blockC.length + ', editor ' + editorJs.length + ')');

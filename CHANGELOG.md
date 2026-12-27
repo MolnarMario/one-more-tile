@@ -5,6 +5,48 @@ shipped to the live site.
 
 ---
 
+## [0.38.0] — 2026-12-27 — Safe saves, ordered co-op, fair matches
+
+Fixes from a full review of 0.37.0. Existing saves and share codes open as before. `BOARD_COMPAT`
+goes to 8, so **everyone in an online session needs this release**. `GEN_COMPAT` stays at 5: the
+boards are unchanged and nothing was re-baked.
+
+### Saves
+- Two tabs on the same canvas no longer overwrite each other. If both changed it, both versions are
+  kept and you choose.
+- A save is read back after it is written. If it could not be stored (a full disk, for example), the
+  game says so, and stops before anything replaces the board: try again, save to a file, or go on.
+- Closing the page keeps the last stitches and the play time that were not stored yet.
+- Resetting, importing, or keeping a friend's board first puts a copy of what you had under
+  **⋯ → Share → Earlier versions**, where it can be restored. Copies stay until you delete them.
+- A damaged or incomplete share code or file is refused before it changes anything.
+- Sudoku digits an easier tier prints over come back on the harder one.
+
+### Playing together
+- In online co-op the host now decides the order of edits, so boards no longer drift apart. A guest
+  who misses some asks for the board again. Undo takes back only your own marks, step by step.
+- A guest's session never touches their own save of that canvas; leaving returns to it.
+- Online races start at the same moment for everyone in the room, a timed match ends for everyone
+  together, and the result uses final tallies.
+- Guests see when another guest leaves, and a wrong room code says so.
+- The canvas, weave and difficulty are fixed while connected.
+
+### Playing
+- Keyboard play: `Tab` to the board, arrow keys to move, `Z` / `X`, digits and `Delete` to
+  mark. Squares are read out for screen readers.
+- Pinching to zoom no longer leaves a mark, and a whole drag is one undo step.
+- Nothing reaches the board while a dialog or the menu is open.
+- Options can skip the weaving animation and open canvases as soon as they are ready.
+- Moving the mouse no longer repaints the whole board, and new weaves generate off the main thread
+  with a faster clue solver.
+
+### For developers
+- Saves, boards, co-op and versus live in `src/`; `node _build_game.js` copies them into
+  `index.html`, which is still the single file that ships.
+- New checks: `_journeys.js` plays through saves, co-op, versus, undo, input and drawing;
+  `_check_tools.js` covers the dev tools. `smoke` now opens every map on every tier.
+- The region editor and inspector were rebuilt from the current game.
+
 ## [0.37.0] — 2026-12-18 — One icon set
 
 UI only; generation, saves, share codes and the net protocol are untouched, so `GEN_COMPAT` and
