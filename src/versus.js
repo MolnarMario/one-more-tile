@@ -579,11 +579,14 @@ function pvpInvite(pid){
 }
 // someone met the rule. Give an earlier finisher's message time to arrive, then
 // award the earliest; two at the very same moment is a draw.
+let pvpClaimRound = 0;
 function pvpClaim(tok, at){
   const first = !Object.keys(PVP.claims).some(k => k !== tok);
   PVP.claims[tok] = at;
-  if (first) pvpAfter(PVP_CLAIM_MS, () => {
-    if (PVP.phase !== 'live') return;
+  if (!first) return;
+  const round = ++pvpClaimRound;   // if every claimant leaves, the next claim gets a full wait of its own
+  pvpAfter(PVP_CLAIM_MS, () => {
+    if (PVP.phase !== 'live' || round !== pvpClaimRound) return;
     recomputeScores();
     const c = Object.keys(PVP.claims).filter(k => k === 'me' || PVP.roster.indexOf(k) >= 0).sort((a, b) => PVP.claims[a] - PVP.claims[b]);
     if (!c.length) return;

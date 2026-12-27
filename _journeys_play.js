@@ -183,6 +183,21 @@ journey('save: a write that stops half way', async env => {
   const r = await p.settle(); eq([r.ok, r.restored], [false, true], 'reported, and rolled back'); eq(await progress(p), before, 'every part of the old record');
   ok((await p.settle()).ok, 'the next try works');
 });
+journey('save: a rollback in a storage that is nearly full', async env => {
+  const p = await env.player('p').tab();
+  // the new record shrinks one part, grows the next into that room, and then hits the limit
+  eq(await p.ev(`(() => { const rec = (a, b, c) => ({ state: 'a'.repeat(a), zones: 'b'.repeat(b), pic: 'c'.repeat(c), time: '1', pct: '1', done: '1' }), old = rec(50, 10, 1);
+    putSlot('tq', old); const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) { let n = v.length; for (const [, s] of SLOT_FIELDS) if ('tq' + s !== k) n += (this.getItem('tq' + s) || '').length; if (n > 66) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); };
+    const r = putSlot('tq', rec(10, 45, 20)); Storage.prototype.setItem = set; return [r.ok, r.restored, JSON.stringify(readSlot('tq')) === JSON.stringify(old)]; })()`), [false, true, true], 'the old record is whole again');
+});
+journey('save: the other tab’s version, after that tab took its change back', async env => {
+  const p = await settled(env, 'player'); await p.ev('syncFromStore = () => {}, 0'); const was = (await p.dump()).state;
+  await p.ev("T.k = BOARD.key; T.old = lsGet(T.k); localStorage.setItem(T.k, T.old.replace('0', '1')); T.stitch(5, 40), 0"); eq((await p.settle()).why, 'conflict', 'a conflict'); ok((await p.dump()).state !== was, 'with stitches of its own');
+  await p.ev('localStorage.setItem(T.k, T.old); resolveConflict(false)'); await p.until('editsOpen()', 20000);
+  eq((await p.dump()).state, was, 'the chosen version is on screen');
+  await p.ev('T.stitch(1, 80), 0'); ok((await p.settle()).ok, 'and play goes on'); eq((await p.ev("T.slot('zenitsu', 12345)")).state, (await p.dump()).state, 'from there');
+});
 journey('save: two tabs on one canvas', async env => {
   const a = await settled(env, 'player'), b = await a.player.tab();
   await b.solo('zenitsu');
@@ -359,6 +374,14 @@ journey('versus: online race, slow guest, late joiner', async env => {
   ok(!env.bus.log.some(t => ['apply', 'edit', 'snapshot', 'cursor'].includes(t)), 'no board or cursor crossed the wire');
   await h.ev('endSession()'); await h.until('editsOpen() && BOARD.owner === "solo"'); eq(await progress(h), own, 'the host’s own records');
 });
+journey('versus: a claimant who leaves takes the countdown along', async env => {
+  const { h, g } = await match(env, 2, { rule: 'full' }); for (const p of g) await enter(p);
+  await h.until('Object.keys(PVP.ready).length === 2', 30000); await h.ev('pvpLobbyAdvance()'); await h.until('pvpLive()', 10000);
+  const [a, b] = g.map(p => env.bus.idOf(p));
+  // b finishes just after a, who had finished first, is gone; the host's own earlier finish is still on its way
+  eq(await h.ev(`(async () => { const t = performance.now(); pvpClaim(${JSON.stringify(a)}, t); await T.sleep(700); pvpPeerGone(${JSON.stringify(a)}); pvpClaim(${JSON.stringify(b)}, t + 700);
+    await T.sleep(800); const early = PVP.phase; pvpClaim('me', t + 650); await T.sleep(700); return [early, PVP.phase, PVP.result && PVP.result.winner]; })()`), ['live', 'over', 'me'], 'a full wait after the new first claim');
+});
 journey('versus: one tile decides it, and a draw is a draw', async env => {
   for (const extra of [1, 0]) {
     const e = Object.assign({}, env, { bus: new env.bus.constructor() }); e.player = n => { const p = env.player(n); p.env = e; return p; };
@@ -485,6 +508,14 @@ journey('import: only whole, matching codes land', async env => {
   ok((await p.ev('importCode(' + JSON.stringify(gift) + ')')).ok, 'a good code'); eq([(await p.dump()).state, (await p.dump()).zones], [theirs.state, theirs.zones], 'its marks');
   eq((await p.ev("T.slot('castle')")).state, theirs.state, 'stored'); eq(await p.ev("listKept('castle').map(k => unpackRec(k.rec).state)"), [mine], 'what it replaced was kept');
   ok((await p.ev('importCode(' + JSON.stringify(code) + ')')).ok, 'a code for a custom weave'); eq([(await p.dump()).seed, (await p.dump()).state], [12345, was.state], 'round trip');
+});
+journey('import: a custom weave that could only be stored later', async env => {
+  const f = await env.player('friend').tab(); await f.solo('castle'); ok(await f.ev('reweaveCanvas(4242)'), 'a weave'); await f.ev('T.stitch(20), 0'); const code = await f.ev('exportCode()'), marks = (await f.dump()).state;
+  const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('T.stitch(3), 0'); await p.settle();
+  await p.ev("window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/-s4242/.test(k)) throw new DOMException('full', 'QuotaExceededError'); return __set.call(this, k, v); }, 0");
+  eq((await p.ev('importCode(' + JSON.stringify(code) + ')')).ok, false, 'not stored'); eq(await p.ev("seedFor('castle') === 4242"), false, 'so the canvas still opens on the player’s own weave');
+  await p.ev("Storage.prototype.setItem = __set; document.getElementById('btnSaveRetry').click(), 0"); await p.until("(T.slot('castle', 4242) || {}).state === " + JSON.stringify(marks), 8000, 'the retry');
+  await p.until("readSeeds().castle === 4242", 3000, 'the weave to be recorded'); await p.reload(); await p.solo('castle'); eq([(await p.dump()).seed, (await p.dump()).state], [4242, marks], 'and it opens there');
 });
 journey('import: codes from every earlier format', async env => {
   const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('T.stitch(50); T.digit(), 0'); await p.settle(); const want = await p.dump();
@@ -625,6 +656,20 @@ journey('input: a dialog ends the stroke under way', async env => {
   await mouse('mousePressed', 0); await mouse('mouseMoved', 1); eq(await marked(), [1, 1, 0, 0], 'the drag stitches');
   await p.ev("document.getElementById('mistakeModal').classList.add('show'), 0"); await mouse('mouseMoved', 2); eq(await marked(), [1, 1, 0, 0], 'nothing under the dialog');
   await p.ev("document.getElementById('mistakeModal').classList.remove('show'), 0"); await mouse('mouseMoved', 3); eq(await marked(), [1, 1, 0, 0], 'and it does not pick up again by itself'); await mouse('mouseReleased', 3);
+});
+journey('input: a drag from a finished region is its own undo step', async env => {
+  const p = await env.player('p').tab(); await p.solo('castle');
+  for (const mode of ['solo', 'co-op']) {
+    if (mode === 'co-op') await host(p);
+    // a finished region with nothing to say, and an open square beside it
+    const [c, n, x] = await p.ev(`(() => { const quiet = r => !(MAP_QUOTES[currentMap] || {})[r], rs = Array.from({ length: REG_PIX }, (_, r) => r).filter(r => quiet(r) && !regionDone[r]).sort((a, b) => regionPlots[a].length - regionPlots[b].length || regionCells[a].length - regionCells[b].length);
+      const r = T.finish(rs[0]), c = regionCells[r].find(i => i % GW < GW - 1 && regionOf[i + 1] !== r && cellOpen(i + 1) && zoneOf[i + 1] < 0); const x = T.free(1, 900)[0]; T.put(x, 1);
+      const pl = players[0]; pl.viewAnim = null; pl.view.s = 20; pl.view.x = 300 - 20 * (c % GW); pl.view.y = 300 - 20 * (c / GW | 0); return [c, c + 1, x]; })()`);
+    ok(c >= 0, 'a place to try it'); const q = await p.ev('(() => { const r = localPaneRect(players[0]); return [r.x + 310, r.y + 310]; })()');
+    const mouse = (type, dx) => p.send('Input.dispatchMouseEvent', { type, x: q[0] + dx, y: q[1], button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    await mouse('mousePressed', 0); await mouse('mouseMoved', 20); await mouse('mouseReleased', 20); eq(await p.ev(`[state[${n}], state[${x}]]`), [1, 1], mode + ': the drag stitches');
+    await p.ev('undo(players[0]), 0'); eq(await p.ev(`[state[${n}], state[${x}]]`), [0, 1], mode + ': one undo takes the drag and nothing before it');
+  }
 });
 journey('input: playing with the keyboard alone', async env => {
   const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('cvs.focus(), 0'); const say = () => p.ev("document.getElementById('boardLive').textContent");

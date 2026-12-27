@@ -5338,7 +5338,8 @@ function putSlot(key, rec){
   }
   if (!error) return { ok: true };
   let restored = true;
-  for (const [f, sfx] of SLOT_FIELDS) {
+  // backwards: a later field may be standing in the room an earlier one needs again
+  for (const [f, sfx] of SLOT_FIELDS.slice().reverse()) {
     try {
       if (localStorage.getItem(key + sfx) === old[f]) continue;
       if (old[f] === null) localStorage.removeItem(key + sfx); else localStorage.setItem(key + sfx, old[f]);
@@ -5475,6 +5476,7 @@ function commitBoard(b){
     const w = putSlot(b.key, rec);
     if (!w.ok) return w;
     b.base = rec; b.saved = edits;
+    if (b.onStored) { const f = b.onStored; b.onStored = null; f(); }
   } else if (time > saveMs(cur.time) && cur.state !== null) {
     try {
       localStorage.setItem(b.key + '-time', String(time));
@@ -5777,7 +5779,7 @@ async function resolveConflict(mine){
   if (!r.ok) { toast('Could not keep a copy of the other version, so nothing was changed. Save this one to a file first.', true); return; }
   dropJournal(b); clearSaveTrouble(b); closeSaveTrouble(); saveRetry = null;
   // show the version that won before going on with whatever the conflict interrupted
-  if (!mine && !(await openBoard({ map: b.map, seed: b.seed, flush: false, quick: true }))) return;
+  if (!mine && !(await openBoard({ map: b.map, seed: b.seed, flush: false, quick: true, reload: true }))) return;
   if (!mine && online && onlineRole === 'host') {      // the guests are still looking at the other version
     for (const k in peerStacks) delete peerStacks[k];
     for (const pid of peerIds()) sendSnapshot(pid);
@@ -6514,11 +6516,14 @@ function pvpInvite(pid){
 }
 // someone met the rule. Give an earlier finisher's message time to arrive, then
 // award the earliest; two at the very same moment is a draw.
+let pvpClaimRound = 0;
 function pvpClaim(tok, at){
   const first = !Object.keys(PVP.claims).some(k => k !== tok);
   PVP.claims[tok] = at;
-  if (first) pvpAfter(PVP_CLAIM_MS, () => {
-    if (PVP.phase !== 'live') return;
+  if (!first) return;
+  const round = ++pvpClaimRound;   // if every claimant leaves, the next claim gets a full wait of its own
+  pvpAfter(PVP_CLAIM_MS, () => {
+    if (PVP.phase !== 'live' || round !== pvpClaimRound) return;
     recomputeScores();
     const c = Object.keys(PVP.claims).filter(k => k === 'me' || PVP.roster.indexOf(k) >= 0).sort((a, b) => PVP.claims[a] - PVP.claims[b]);
     if (!c.length) return;
@@ -6705,7 +6710,8 @@ function settleBoard(){
   boardGen++; needsDraw = true;
 }
 
-// o: { map, seed, diff, owner, data, owners, expect, flush, quick, retry }
+// o: { map, seed, diff, owner, data, owners, expect, flush, quick, retry, reload }
+// reload: take the marks from storage even if storage holds what this board started from
 // Resolves true once the board is up and playable, false if it was not opened (the
 // reason has been shown) or a newer load took over.
 async function openBoard(o){
@@ -6744,7 +6750,7 @@ async function openBoard(o){
   // the same puzzle is already standing: only the marks and the owner change
   if (BOARD && generated && BOARD.map === o.map && SEED === seed && difficulty === diff
       && wantedPics(o, seed, diff).every((v, k) => v === picTier[k])) {
-    const same = owner === 'solo' && BOARD.owner === 'solo' && !o.data && sameSlot(readSlot(BOARD.key), BOARD.base);
+    const same = owner === 'solo' && BOARD.owner === 'solo' && !o.data && !o.reload && sameSlot(readSlot(BOARD.key), BOARD.base);
     if (!same) {
       // a plot that was solved before a tier switch still has its old givens
       if (ZONES.some(z => z.tier !== difficulty)) { regionDone.fill(false); regenZones(); }
@@ -7046,11 +7052,15 @@ async function importCode(code){
   }).catch(() => ({ ok: false, why: 'write' }));
   if (!k.ok) return no('write', 'Nothing was imported: a safety copy of your own progress could not be stored. Free some space under Save or share → Earlier versions.');
   if (!(await openBoard({ map: d.map, seed: d.seed, diff: d.diff, data: d, expect }))) return no('load');
+  const b = BOARD, adopt = () => { storePref(DIFF_KEY, difficulty); return recordSeed(d.map, d.seed); };
   scheduleSave();
   const s = await flushSave();
-  if (!s.ok) { askSaveTrouble(s, null); return no(s.why); }
-  await recordSeed(d.map, d.seed);
-  storePref(DIFF_KEY, d.diff);
+  if (!s.ok) {
+    if (BOARD === b) b.onStored = adopt;   // the map opens on this weave once its marks are stored
+    askSaveTrouble(s, null);
+    return no(s.why);
+  }
+  await adopt();
   toast('Canvas imported and saved. Your earlier progress is under Save or share → Earlier versions.', true);
   return { ok: true };
 }
@@ -8746,12 +8756,13 @@ cvs.addEventListener('mousedown', e => {
   if (pl.selZ >= 0) { pl.selZ = -1; pl.selP = -1; needsDraw = true; }
 
   if ((e.button === 0 || e.button === 2) && !gameWon) {
-    if (cellOpen(i)) pushUndo();               // one undo entry per stroke
+    const step = cellOpen(i);                  // one undo entry per stroke, from its first tile that can change
+    if (step) pushUndo();
     const c = e.button === 0 ? 1 : 2;          // left → light, right → dark
     toggleCell(pl, i, c);
     // a drag continues that same toggle over every NEW cell it enters (see mousemove);
     // `touched` keeps each cell to one flip per stroke so sub-cell jitter doesn't re-toggle
-    pl.drag = { mode: 'paint', color: c, touched: new Set([i]) };
+    pl.drag = { mode: 'paint', color: c, touched: new Set([i]), step };
   }
 });
 
@@ -8782,6 +8793,7 @@ addEventListener('mousemove', e => {
     const c = pl.drag.color;
     if (c && !pl.drag.touched.has(i)) {   // each cell flips once per stroke — dragging == clicking each cell
       pl.drag.touched.add(i);
+      if (!pl.drag.step && cellOpen(i)) { pl.drag.step = true; coopActor = pl; pushUndo(); }
       toggleCell(pl, i, c);               // identical toggle rule to the initial click
     }
   }

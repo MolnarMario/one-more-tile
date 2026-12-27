@@ -169,7 +169,8 @@ function putSlot(key, rec){
   }
   if (!error) return { ok: true };
   let restored = true;
-  for (const [f, sfx] of SLOT_FIELDS) {
+  // backwards: a later field may be standing in the room an earlier one needs again
+  for (const [f, sfx] of SLOT_FIELDS.slice().reverse()) {
     try {
       if (localStorage.getItem(key + sfx) === old[f]) continue;
       if (old[f] === null) localStorage.removeItem(key + sfx); else localStorage.setItem(key + sfx, old[f]);
@@ -306,6 +307,7 @@ function commitBoard(b){
     const w = putSlot(b.key, rec);
     if (!w.ok) return w;
     b.base = rec; b.saved = edits;
+    if (b.onStored) { const f = b.onStored; b.onStored = null; f(); }
   } else if (time > saveMs(cur.time) && cur.state !== null) {
     try {
       localStorage.setItem(b.key + '-time', String(time));
@@ -608,7 +610,7 @@ async function resolveConflict(mine){
   if (!r.ok) { toast('Could not keep a copy of the other version, so nothing was changed. Save this one to a file first.', true); return; }
   dropJournal(b); clearSaveTrouble(b); closeSaveTrouble(); saveRetry = null;
   // show the version that won before going on with whatever the conflict interrupted
-  if (!mine && !(await openBoard({ map: b.map, seed: b.seed, flush: false, quick: true }))) return;
+  if (!mine && !(await openBoard({ map: b.map, seed: b.seed, flush: false, quick: true, reload: true }))) return;
   if (!mine && online && onlineRole === 'host') {      // the guests are still looking at the other version
     for (const k in peerStacks) delete peerStacks[k];
     for (const pid of peerIds()) sendSnapshot(pid);

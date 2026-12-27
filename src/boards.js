@@ -96,7 +96,8 @@ function settleBoard(){
   boardGen++; needsDraw = true;
 }
 
-// o: { map, seed, diff, owner, data, owners, expect, flush, quick, retry }
+// o: { map, seed, diff, owner, data, owners, expect, flush, quick, retry, reload }
+// reload: take the marks from storage even if storage holds what this board started from
 // Resolves true once the board is up and playable, false if it was not opened (the
 // reason has been shown) or a newer load took over.
 async function openBoard(o){
@@ -135,7 +136,7 @@ async function openBoard(o){
   // the same puzzle is already standing: only the marks and the owner change
   if (BOARD && generated && BOARD.map === o.map && SEED === seed && difficulty === diff
       && wantedPics(o, seed, diff).every((v, k) => v === picTier[k])) {
-    const same = owner === 'solo' && BOARD.owner === 'solo' && !o.data && sameSlot(readSlot(BOARD.key), BOARD.base);
+    const same = owner === 'solo' && BOARD.owner === 'solo' && !o.data && !o.reload && sameSlot(readSlot(BOARD.key), BOARD.base);
     if (!same) {
       // a plot that was solved before a tier switch still has its old givens
       if (ZONES.some(z => z.tier !== difficulty)) { regionDone.fill(false); regenZones(); }
@@ -437,11 +438,15 @@ async function importCode(code){
   }).catch(() => ({ ok: false, why: 'write' }));
   if (!k.ok) return no('write', 'Nothing was imported: a safety copy of your own progress could not be stored. Free some space under Save or share → Earlier versions.');
   if (!(await openBoard({ map: d.map, seed: d.seed, diff: d.diff, data: d, expect }))) return no('load');
+  const b = BOARD, adopt = () => { storePref(DIFF_KEY, difficulty); return recordSeed(d.map, d.seed); };
   scheduleSave();
   const s = await flushSave();
-  if (!s.ok) { askSaveTrouble(s, null); return no(s.why); }
-  await recordSeed(d.map, d.seed);
-  storePref(DIFF_KEY, d.diff);
+  if (!s.ok) {
+    if (BOARD === b) b.onStored = adopt;   // the map opens on this weave once its marks are stored
+    askSaveTrouble(s, null);
+    return no(s.why);
+  }
+  await adopt();
   toast('Canvas imported and saved. Your earlier progress is under Save or share → Earlier versions.', true);
   return { ok: true };
 }
