@@ -723,7 +723,7 @@ Everything here is chrome around the generation core — none of it touches `sol
   which sets the CSS custom property `--hue`, runs `buildPalette()` (recomputes the canvas `C` palette
   and `TINTS` from `themeHue` via `hsl2rgb`/`themed`), re-runs `assignRegionTints()` on a live board,
   and repaints menu cards. **Only the purple/accent family + accent2 + region tints shift**; gold
-  (sudoku), teal (picross) and red (errors) are intentionally fixed. Persisted to `THEME_KEY`.
+  (sudoku, and the 3×3 hover wash), teal (picross) and red (errors) are intentionally fixed. Persisted to `THEME_KEY`.
   ⚠ CSS chrome (`:root`) and the JS palette are two halves of one system — change both together.
 - **Music**: `toggleMusic()`/`setMusicVol()` are shared by the header control (`#musicCtl`, right of
   🏠 Menu: click = mute/unmute, hover/focus slides out `#musicVol`) and the Options controls;

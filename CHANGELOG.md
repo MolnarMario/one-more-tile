@@ -5,6 +5,15 @@ shipped to the live site.
 
 ---
 
+## [0.38.1] — 2026-12-27 — The gold hover is back
+
+UI only; nothing about saves, generation or online play changed.
+
+### Changed
+- The 3×3 around the square you are on is a soft gold again, as it was before 0.36.1. The accent
+  wash sank into the region colours, which made it hard to tell the two apart. The square itself
+  keeps its thin accent outline.
+
 ## [0.38.0] — 2026-12-27 — Safe saves, ordered co-op, fair matches
 
 Fixes from a full review of 0.37.0. Existing saves and share codes open as before. `BOARD_COMPAT`

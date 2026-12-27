@@ -1472,7 +1472,7 @@ const MAPS = [
   { id: "days-gone-by", name: "Days Gone By", src: null, seed: 424242, gw: 274, gh: 154, layout: "days-gone-by", locked: true },
   { id: "hammer-time", name: "HammerTime 🔨", src: IMG_SRC_11, seed: 424242, gw: 303, gh: 171, layout: "hammer-time" },
 ];
-const APP_VERSION = '0.38.0';   // shown bottom-right; keep in sync with CHANGELOG
+const APP_VERSION = '0.38.1';   // shown bottom-right; keep in sync with CHANGELOG
 // online co-op compatibility key. Peers may play together only if these match.
 // Bump ONLY when generation, the share/snapshot format, or the net protocol
 // changes — NOT for cosmetic releases — so friends on adjacent UI builds can
@@ -2216,7 +2216,7 @@ const C = {
   picTint:'#e1d8f4',                 // picross region background tint
   cursorLabel:'rgba(70,50,120,.85)', // remote/co-op cursor name plate
   clueSoft:'rgba(71,58,110,.72)',    // fallback clue ink (non-crisp draw path)
-  hoverWash:'rgba(124,72,245,.26)',  // working-cell 3×3 wash
+  hoverWash:'rgba(240,162,36,.22)',  // working-cell 3×3 wash: a soft gold, whatever the theme
   hoverRing:'#6a2ee8'                // outline of the exact hovered square
 };
 
@@ -2257,11 +2257,10 @@ function buildPalette(){
   C.picTint     = themed(0, 52, 90);
   C.cursorLabel = themed(-1, 41, 33, 0.85);
   C.clueSoft    = themed(-2, 31, 33, 0.72);
-  // the working-cell highlight: a vivid accent, NOT the gold of the region borders
+  // the hovered square's outline: a vivid accent, NOT the gold of the region borders
   // (a gold outline read as a stray one-cell region sitting next to a real border)
-  C.hoverWash   = themed(0, 92, 60, 0.26);
   C.hoverRing   = themed(0, 88, 50);
-  // fixed/semantic: light, clueBad, regionBorder+zone gold, zoneBad, picBorder/picClue/picClueDim
+  // fixed/semantic: hoverWash (an accent wash sinks into the region tints), light, clueBad, regionBorder+zone gold, zoneBad, picBorder/picClue/picClueDim
   const T = [[-1.3, 46, 82], [-1.6, 39, 78], [-0.6, 50, 85], [4.7, 33, 78], [3.8, 35, 81], [-5, 39, 77], [-0.9, 52, 87]];
   TINTS = T.map(([dh, s, l]) => themed(dh, s, l));
 }
