@@ -229,7 +229,8 @@ journey('save: digits that cannot be read are set aside', async env => {
   const p = await settled(env, 'player'); await p.solo('castle');
   await p.ev('T.stitch(5), 0'); ok((await p.settle()).ok, 'saved'); const good = await p.ev('readSlot(BOARD.key)');
   eq(await p.ev('slotUnread(readSlot(BOARD.key))'), false, 'an ordinary save reads whole');
-  for (const bad of ['[[1,2', '{"a":1}', JSON.stringify([[1, 2, 3]])]) {
+  const asText = JSON.parse(good.zones); asText[0] = asText[0].join('');
+  for (const bad of ['[[1,2', '{"a":1}', JSON.stringify([[1, 2, 3]]), JSON.stringify(asText)]) {
     await p.solo('zenitsu'); await p.ev("localStorage.setItem(saveKeyFor('castle', mapDef('castle').seed) + '-plots', " + JSON.stringify(bad) + '), 0'); await p.solo('castle');
     eq((await p.dump()).state, good.state, 'the tiles still load'); await p.ev('T.stitch(1, 40), 0'); ok((await p.settle()).ok, 'and play goes on');
     ok(await p.ev("listKept('castle').some(k => unpackRec(k.rec).zones === " + JSON.stringify(bad) + ')'), 'the original digits were kept: ' + bad);
@@ -272,6 +273,12 @@ journey('save: nothing is stored on a storage known to be old', async env => {
   await b.ev('T.late = false, 0'); eq((await b.settle()).why, 'conflict', 'once it can see A’s save, it asks');
   // a wiped storage is another matter: the number will never come, and saving has to go on
   await b.ev("localStorage.clear(), 0"); const w = await b.ev("withLock(T.key, () => ({ ok: true }))"); ok(w.ok, 'after a wipe the lock works again');
+});
+journey('save: a new weave survives another tab choosing one at the same time', async env => {
+  const p = await env.player('p').tab(), o = await p.player.tab();
+  // the other tab's choice for another canvas arrives while ours waits for the lock
+  await o.ev("withLock('seeds', () => { const t = performance.now(); while (performance.now() - t < 400); localStorage.setItem(SEED_KEY, JSON.stringify({ zenitsu: 5 })); return { ok: true }; }), 0");
+  await p.ev("recordSeed('castle', 4242)"); eq(await p.ev("[seedFor('castle'), seedFor('zenitsu')]"), [4242, 5], 'in memory'); eq(await p.ev('readSeeds()'), { zenitsu: 5, castle: 4242 }, 'and stored');
 });
 journey('save: clearing or importing does not reach into a session opened meanwhile', async env => {
   const p = await settled(env, 'player'), hold = await p.player.tab(); const was = await p.dump(), code = await p.ev('exportCode()');
@@ -459,6 +466,22 @@ journey('co-op: the host takes the version of another tab', async env => {
   await host(h); await join(a); await h2.ev('T.stitch(3, 60), 0'); ok((await h2.settle()).ok, 'the other tab saves'); await h.ev('T.stitch(2, 90), 0'); eq((await h.settle()).why, 'conflict', 'a clash');
   await h.ev('resolveConflict(false)'); eq((await h.dump()).state, (await h2.dump()).state, 'the host shows it'); await a.until('T.dump().state === ' + JSON.stringify((await h.dump()).state), 8000, 'the guest to show it too');
   const i = await a.ev('T.free(1, 40)[0]'); await a.ev('T.put(' + i + ', 1), 0'); await h.until('state[' + i + '] === 1', 5000, 'and play goes on'); await h.ev('T.stitch(1, 70), 0'); await a.until('coRev === ' + await h.ev('coRev'), 5000); await same(h, a, 'both alike');
+});
+journey('co-op: no edit is taken while the host changes versions', async env => {
+  const h = await settled(env, 'host'), o = await h.player.tab(), g = await env.player('g').tab(); await o.solo('zenitsu'); await h.ev('syncFromStore = () => {}, 0');
+  await host(h); await join(g); await o.ev('T.stitch(4), 0'); await o.settle(); const A = (await o.dump()).state;
+  await h.ev('T.stitch(2, 60), 0'); eq((await h.settle()).why, 'conflict', 'a conflict'); const i = (await g.ev('T.free(1, 90)'))[0];
+  // the lock is slow to come free, and the guest goes on stitching
+  await o.ev("(() => { navigator.locks.request('proverbs2:' + BOARD.key, () => new Promise(r => { T.free1 = r; })); })(), 0"); await o.until('!!T.free1');
+  await h.ev('T.done = false; resolveConflict(false).then(() => { T.done = true; }), 0'); await wait(200); await g.ev(`T.put(${i}, 1), 0`); await g.until('!coPend.size', 5000, 'an answer to the guest');
+  eq(await h.ev(`state[${i}]`), 0, 'not taken'); eq(await g.ev(`shownCell(${i})`), 0, 'and not shown as if it were'); await o.ev('T.free1(), 0'); await h.until('T.done && editsOpen()', 20000);
+  eq((await h.dump()).state, A, 'the chosen version'); await g.until('T.dump().state === ' + JSON.stringify(A), 8000, 'the guest to get it'); await g.ev(`T.put(${i}, 1), 0`); await h.until(`state[${i}] === 1`, 5000, 'and play to go on'); await same(h, g, 'both boards');
+});
+journey('co-op: leaving while the board is being kept', async env => {
+  const h = await env.player('host').tab(), g = await settled(env, 'guest'), o = await g.player.tab(); await h.solo('fighters'); await h.ev('T.stitch(5), 0'); await host(h); await join(g); const home = await g.ev('HOME');
+  await o.ev("(() => { navigator.locks.request('proverbs2:' + saveKeyFor('fighters', mapDef('fighters').seed), () => new Promise(r => { T.free1 = r; })); })(), 0"); await o.until('!!T.free1');
+  await g.ev('T.kept = null; keepSharedBoard().then(r => { T.kept = r; }), 0'); await wait(200); await g.ev('leaveOnline(), 0'); await g.until('editsOpen() && BOARD.owner === "solo"', 20000); await o.ev('T.free1(), 0');
+  await g.until('T.kept !== null', 10000); ok(await g.ev('T.kept'), 'it is kept'); eq(await g.ev('HOME'), home, 'their own canvas is still the one to come back to');
 });
 journey('co-op: joining from the menu keeps the usual difficulty', async env => {
   const h = await env.player('host').tab(), a = await env.player('a').tab(); await h.solo('castle'); await h.ev("setDifficulty('hard')"); await host(h); await join(a); eq(await a.ev('difficulty'), 'hard', 'the host’s tier'); await a.ev('leaveOnline()'); eq(await a.ev('difficulty'), 'medium', 'and back');
@@ -715,6 +738,7 @@ journey('input: playing with the keyboard alone', async env => {
   const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('cvs.focus(), 0'); const say = () => p.ev("document.getElementById('boardLive').textContent");
   const i = (await p.ev('T.free(1, 700)'))[0]; await p.ev(`moveCursorTo(players[0], ${i - 1}); T.key('ArrowRight'), 0`); eq(await p.ev('players[0].cursor'), i, 'an arrow moves one square'); ok(/Column \d+, row \d+\. (Clue \d|No clue)\. Blank\. Region \d+/.test(await say()), 'read out: ' + await say());
   await p.ev("T.key('x'), 0"); eq(await p.ev(`state[${i}]`), 2, 'X'); ok(/Dark/.test(await say()), await say()); await p.ev("T.key('x'), 0"); eq(await p.ev(`state[${i}]`), 0, 'X again');
+  await p.ev("T.key('z'), 0"); eq(await p.ev(`state[${i}]`), 1, 'Z'); await p.ev("T.key('Delete'), 0"); eq(await p.ev(`state[${i}]`), 0, 'Delete clears a tile');
   const [at, v, q] = await p.ev('(() => { const z = ZONES[0], p = [...z.puzzle].findIndex(v => !v); return [(z.y + (p / z.n | 0)) * GW + z.x + p % z.n, z.solution[p], p]; })()');
   await p.ev(`moveCursorTo(players[0], ${at}); T.key('${v}'), 0`); eq(await p.ev(`ZONES[0].entries[${q}]`), v, 'a digit'); ok(/Sudoku/.test(await say()), await say()); await p.ev("T.key('Delete'), 0"); eq(await p.ev(`ZONES[0].entries[${q}]`), 0, 'Delete');
 });

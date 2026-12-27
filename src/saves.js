@@ -220,8 +220,9 @@ function digitNote(){
 function restoreDigits(ze){
   const note = ze[ZONES.length], tier = note && DIFF_ORDER[note.t];
   ZONES.forEach((z, k) => {
+    if (!Array.isArray(ze[k])) { setZoneDigits(z, null); return; }   // damaged; the record was set aside whole
     setZoneDigits(z, ze[k], 'me');
-    if (!tier || !ze[k] || ze[k].length !== z.n * z.n) return;
+    if (!tier || ze[k].length !== z.n * z.n) return;
     let was = z.puzzle;            // what was printed when these were saved
     if (tier !== difficulty) { const old = Object.assign({}, z); genSudoku(old, mulberry32(SEED + z.x * 131 + z.y * 977), DIFF[tier]); was = old.puzzle; }
     const under = note.hid && note.hid[k] || [], legal = v => (v | 0) > 0 && (v | 0) <= z.n ? v | 0 : 0;
@@ -607,8 +608,12 @@ async function retrySave(){
 async function resolveConflict(mine){
   const b = BOARD, next = saveRetry;
   if (!boardOwned()) return;
+  // The board on screen is about to go: from the copy on it takes no more edits, a
+  // guest's included, or they would be in neither version.
+  const token = mine ? 0 : nextLoad(), live = () => mine || token === loadToken;
+  if (!mine) switching = token;
   const r = await withLock(b.key, () => {
-    if (BOARD !== b) return { ok: true };
+    if (BOARD !== b || !live()) return { ok: true };
     const cur = readSlot(b.key);
     const k = keepCopy(b.map, b.seed, mine ? cur : captureBoard(), mine ? 'Saved by another tab' : 'Edits from this tab');
     if (!k.ok) return k;
@@ -616,6 +621,8 @@ async function resolveConflict(mine){
     b.saved = b.edits;
     return { ok: true };
   }).catch(error => ({ ok: false, why: 'write', error }));
+  if (!live()) return;             // the player went somewhere else meanwhile
+  if (!r.ok && !mine) switching = 0;
   if (!r.ok) { toast('Could not keep a copy of the other version, so nothing was changed. Save this one to a file first.', true); return; }
   dropJournal(b); clearSaveTrouble(b); closeSaveTrouble(); saveRetry = null;
   // show the version that won before going on with whatever the conflict interrupted

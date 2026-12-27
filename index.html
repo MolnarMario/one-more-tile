@@ -1559,9 +1559,11 @@ function recordSeed(id, seed){
   if (canon) delete customSeeds[id]; else customSeeds[id] = seed >>> 0;
   return withLock('seeds', () => {
     const t = readSeeds();
-    if (canon ? !(id in t) : t[id] === seed) return;
-    if (canon) delete t[id]; else t[id] = seed >>> 0;
-    localStorage.setItem(SEED_KEY, JSON.stringify(t));
+    if (canon ? id in t : t[id] !== seed) {
+      if (canon) delete t[id]; else t[id] = seed >>> 0;
+      localStorage.setItem(SEED_KEY, JSON.stringify(t));
+    }
+    customSeeds = t;   // another tab's choice may have replaced ours in memory while we waited
   }).catch(() => {});
 }
 addEventListener('storage', e => { if (e.key === SEED_KEY) customSeeds = readSeeds(); });
@@ -5389,8 +5391,9 @@ function digitNote(){
 function restoreDigits(ze){
   const note = ze[ZONES.length], tier = note && DIFF_ORDER[note.t];
   ZONES.forEach((z, k) => {
+    if (!Array.isArray(ze[k])) { setZoneDigits(z, null); return; }   // damaged; the record was set aside whole
     setZoneDigits(z, ze[k], 'me');
-    if (!tier || !ze[k] || ze[k].length !== z.n * z.n) return;
+    if (!tier || ze[k].length !== z.n * z.n) return;
     let was = z.puzzle;            // what was printed when these were saved
     if (tier !== difficulty) { const old = Object.assign({}, z); genSudoku(old, mulberry32(SEED + z.x * 131 + z.y * 977), DIFF[tier]); was = old.puzzle; }
     const under = note.hid && note.hid[k] || [], legal = v => (v | 0) > 0 && (v | 0) <= z.n ? v | 0 : 0;
@@ -5776,8 +5779,12 @@ async function retrySave(){
 async function resolveConflict(mine){
   const b = BOARD, next = saveRetry;
   if (!boardOwned()) return;
+  // The board on screen is about to go: from the copy on it takes no more edits, a
+  // guest's included, or they would be in neither version.
+  const token = mine ? 0 : nextLoad(), live = () => mine || token === loadToken;
+  if (!mine) switching = token;
   const r = await withLock(b.key, () => {
-    if (BOARD !== b) return { ok: true };
+    if (BOARD !== b || !live()) return { ok: true };
     const cur = readSlot(b.key);
     const k = keepCopy(b.map, b.seed, mine ? cur : captureBoard(), mine ? 'Saved by another tab' : 'Edits from this tab');
     if (!k.ok) return k;
@@ -5785,6 +5792,8 @@ async function resolveConflict(mine){
     b.saved = b.edits;
     return { ok: true };
   }).catch(error => ({ ok: false, why: 'write', error }));
+  if (!live()) return;             // the player went somewhere else meanwhile
+  if (!r.ok && !mine) switching = 0;
   if (!r.ok) { toast('Could not keep a copy of the other version, so nothing was changed. Save this one to a file first.', true); return; }
   dropJournal(b); clearSaveTrouble(b); closeSaveTrouble(); saveRetry = null;
   // show the version that won before going on with whatever the conflict interrupted
@@ -7766,6 +7775,7 @@ function hostEdit(pid, m){
   const peer = coopPeers[pid];
   if (!peer || !m || !Number.isInteger(m.op) || m.op <= peer.op) return;
   peer.op = m.op;
+  if (!editsOpen()) { netSendTo(pid, 'deny', { op: m.op }); return; }   // our board is being replaced
   const stack = peerStacks[pid] || (peerStacks[pid] = []);
   let done = null;
   if (m.act === 'undo') done = undoStroke(stack, pid);
@@ -7881,7 +7891,7 @@ async function keepSharedBoard(){
   if (!guestLive() || !editsOpen()) { toast('One moment, the canvas is still busy.', true); return false; }
   if (coBehind) { toast('Your board is catching up with the host’s. Try again in a moment.', true); return false; }
   if (coPend.size) { toast('Your last tiles are still on their way to the host. Try again in a moment.', true); return false; }
-  const b = BOARD, rec = captureBoard();
+  const b = BOARD, rec = captureBoard(), diff = difficulty;
   const r = await withLock(b.key, () => {
     const cur = readSlot(b.key);
     if (recHasMarks(cur)) { const k = keepCopy(b.map, b.seed, cur, 'Before keeping a co-op board'); if (!k.ok) return k; }
@@ -7890,7 +7900,7 @@ async function keepSharedBoard(){
   }).catch(() => ({ ok: false }));
   if (!r.ok) { toast('Not saved: your browser refused to store it. Your own progress is unchanged. Use Save or share to keep a file instead.', true); return false; }
   await recordSeed(b.map, b.seed);
-  if (HOME) HOME = { map: b.map, seed: b.seed, diff: difficulty };   // this is the board to come back to
+  if (HOME && BOARD === b && guestLive()) HOME = { map: b.map, seed: b.seed, diff };   // this is the board to come back to
   toast('Saved. This board is now your own progress for this map; what you had before is under Earlier versions.', true);
   return true;
 }
@@ -9063,9 +9073,9 @@ addEventListener('keydown', e => {
   }
   if (e.code === 'Space') { pl.spaceHeld = true; e.preventDefault(); return; }
   if (e.key === 'h' || e.key === 'H') { giveHint(pl); return; }
-  const color = e.key === 'z' || e.key === 'Z' ? 1 : e.key === 'x' || e.key === 'X' ? 2 : 0;
+  const i = keyCell(pl), wipe = e.key === 'Delete' || e.key === 'Backspace';
+  const color = e.key === 'z' || e.key === 'Z' ? 1 : e.key === 'x' || e.key === 'X' ? 2 : wipe && i >= 0 ? shownCell(i) : 0;   // the mark's own colour clears it
   if (!color || solving) return;
-  const i = keyCell(pl);
   if (!cellOpen(i)) return;
   pushUndo();
   toggleCell(pl, i, color);

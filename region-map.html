@@ -158,9 +158,11 @@ function recordSeed(id, seed){
   if (canon) delete customSeeds[id]; else customSeeds[id] = seed >>> 0;
   return withLock('seeds', () => {
     const t = readSeeds();
-    if (canon ? !(id in t) : t[id] === seed) return;
-    if (canon) delete t[id]; else t[id] = seed >>> 0;
-    localStorage.setItem(SEED_KEY, JSON.stringify(t));
+    if (canon ? id in t : t[id] !== seed) {
+      if (canon) delete t[id]; else t[id] = seed >>> 0;
+      localStorage.setItem(SEED_KEY, JSON.stringify(t));
+    }
+    customSeeds = t;   // another tab's choice may have replaced ours in memory while we waited
   }).catch(() => {});
 }
 addEventListener('storage', e => { if (e.key === SEED_KEY) customSeeds = readSeeds(); });

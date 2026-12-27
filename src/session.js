@@ -105,6 +105,7 @@ function hostEdit(pid, m){
   const peer = coopPeers[pid];
   if (!peer || !m || !Number.isInteger(m.op) || m.op <= peer.op) return;
   peer.op = m.op;
+  if (!editsOpen()) { netSendTo(pid, 'deny', { op: m.op }); return; }   // our board is being replaced
   const stack = peerStacks[pid] || (peerStacks[pid] = []);
   let done = null;
   if (m.act === 'undo') done = undoStroke(stack, pid);
@@ -220,7 +221,7 @@ async function keepSharedBoard(){
   if (!guestLive() || !editsOpen()) { toast('One moment, the canvas is still busy.', true); return false; }
   if (coBehind) { toast('Your board is catching up with the host’s. Try again in a moment.', true); return false; }
   if (coPend.size) { toast('Your last tiles are still on their way to the host. Try again in a moment.', true); return false; }
-  const b = BOARD, rec = captureBoard();
+  const b = BOARD, rec = captureBoard(), diff = difficulty;
   const r = await withLock(b.key, () => {
     const cur = readSlot(b.key);
     if (recHasMarks(cur)) { const k = keepCopy(b.map, b.seed, cur, 'Before keeping a co-op board'); if (!k.ok) return k; }
@@ -229,7 +230,7 @@ async function keepSharedBoard(){
   }).catch(() => ({ ok: false }));
   if (!r.ok) { toast('Not saved: your browser refused to store it. Your own progress is unchanged. Use Save or share to keep a file instead.', true); return false; }
   await recordSeed(b.map, b.seed);
-  if (HOME) HOME = { map: b.map, seed: b.seed, diff: difficulty };   // this is the board to come back to
+  if (HOME && BOARD === b && guestLive()) HOME = { map: b.map, seed: b.seed, diff };   // this is the board to come back to
   toast('Saved. This board is now your own progress for this map; what you had before is under Earlier versions.', true);
   return true;
 }
