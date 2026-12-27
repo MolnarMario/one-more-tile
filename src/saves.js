@@ -51,6 +51,11 @@ const lockWait = ms => new Promise(r => setTimeout(r, ms));
 // changes arrive in order, so everything written before the number is there too.
 const SYNC_PREFIX = 'proverbs2-sync-';
 const SYNC_HOLD_MS = 150, SYNC_WAIT_MS = 5000;
+// Put there when the page opens: while it can be read, a number that is missing is on its
+// way; once it is gone, the site's data was wiped and the number will never come.
+const SYNC_HERE = SYNC_PREFIX + 'here';
+function markHere(){ try { if (lsGet(SYNC_HERE) === null) localStorage.setItem(SYNC_HERE, '1'); } catch (e) {} }
+markHere();
 const asking = new Set();          // lock requests of this page that have not been granted yet
 const myMarks = {};                // name -> lets go of the mark this tab holds for it
 const markLock = name => 'proverbs2:mark:' + name + '#';
@@ -62,7 +67,8 @@ async function lastMark(name){
   return top;
 }
 // with the lock held: wait until this tab sees all that the last holder wrote.
-// Returns the last number used.
+// Returns the last number used, or -1 if the writes did not come: what this tab reads is
+// known to be old then, and nothing may be stored on the strength of it.
 async function seeLastWrites(name){
   const want = await lastMark(name).catch(() => 0);
   if (seenMark(name) < want) {
@@ -70,8 +76,10 @@ async function seeLastWrites(name){
     const arrived = new Promise(r => { seen = () => { if (seenMark(name) >= want) r(); }; });
     addEventListener('storage', seen);
     seen();                        // it may have come in between
-    await Promise.race([arrived, lockWait(SYNC_WAIT_MS)]);   // the end of it only if the site's data was wiped
+    await Promise.race([arrived, lockWait(SYNC_WAIT_MS)]);
     removeEventListener('storage', seen);
+    if (seenMark(name) < want && lsGet(SYNC_HERE) !== null) return -1;
+    markHere();
   }
   return Math.max(want, seenMark(name));
 }
@@ -98,6 +106,7 @@ async function withLock(name, fn){
       return await navigator.locks.request('proverbs2:' + name, { signal: ask.signal }, async () => {
         asking.delete(ask);
         const n = await seeLastWrites(name);
+        if (n < 0) return { ok: false, why: 'busy' };
         ran = true;
         try { return fn(); } finally { await markWrites(name, n + 1).catch(() => lockWait(SYNC_HOLD_MS)); }
       });
@@ -553,7 +562,7 @@ addEventListener('beforeunload', e => {
 function timerTotal(){ return timerBase + (timerStart < 0 ? 0 : Math.max(0, Date.now() - timerStart)); }
 // fold the running delta into timerBase and stop the clock
 function timerFold(){ if (timerStart >= 0) { timerBase = timerTotal(); timerStart = -1; } }
-function timerPause(){ timerFold(); flushSave(); }
+function timerPause(){ timerFold(); return flushSave(); }
 // the first genuine edit of a run starts the clock; a match keeps its own
 function timerTouch(){ if (timerStart < 0 && !solving && !PVP.active && !gameWon) timerStart = Date.now(); }
 
@@ -663,7 +672,7 @@ async function resetGame(){
   if (online || !boardOwned()) { toast('This board is shared. Leave the session before clearing your own canvas.', true); return false; }
   const b = BOARD;
   const r = await withLock(b.key, () => {
-    if (BOARD !== b || !editsOpen()) return { ok: false, why: 'busy' };
+    if (BOARD !== b || !editsOpen() || net || online || PVP.active) return { ok: false, why: 'busy' };   // no longer theirs alone to clear
     const cur = readSlot(b.key), live = captureBoard();
     for (const rec of sameSlot(cur, live) ? [live] : [cur, live]) {
       if (!recHasMarks(rec)) continue;
@@ -678,6 +687,7 @@ async function resetGame(){
     wipeBoard();
     return { ok: true };
   }).catch(error => ({ ok: false, why: 'write', error }));
+  if (!r.ok && r.why === 'busy') { toast('Nothing was cleared: the canvas was busy. Try again in a moment.', true); return false; }
   if (!r.ok) { toast('Nothing was cleared: a safety copy of this canvas could not be stored. Free some space under Save or share → Earlier versions.', true); return false; }
   setQuotesShown([]);
   updateHUD(); fitView(); needsDraw = true;

@@ -25,6 +25,7 @@ let lastPresenceAt = 0, lastPresenceKey = '';
 let coRev = 0;              // host: last revision handed out · guest: last one applied
 let coWaiting = [];         // guest: confirmed edits that arrived while the board was building
 let coAsked = 0;            // guest: when we last asked for a snapshot
+let coMissed = false;       // guest: edits came in while we were loading that there was no room for
 let coBehind = false;       // guest: we missed something, and the board that makes up for it is not here yet
 let coRetry = null;         // guest: timer that asks again
 let coOp = 0;               // guest: number of the last thing we asked the host to do
@@ -204,8 +205,9 @@ async function takeSnapshot(d){
   const fresh = !online;
   online = true; coRev = d.rev | 0; coAsked = 0; coBehind = false;
   settlePreview(d.done | 0, true);
-  const held = coWaiting; coWaiting = [];
+  const held = coWaiting, missed = coMissed; coWaiting = []; coMissed = false;
   for (const m of held) applyConfirmed(m);
+  if (missed) askSnapshot();
   setOnlineUI(); needsDraw = true;
   if (fresh) {
     document.getElementById('onlineJoinStatus').textContent = 'Joined. You are on the host’s board.';
@@ -216,6 +218,7 @@ async function takeSnapshot(d){
 // replaces goes to Earlier versions first, and "Saved" is only said once it is.
 async function keepSharedBoard(){
   if (!guestLive() || !editsOpen()) { toast('One moment, the canvas is still busy.', true); return false; }
+  if (coBehind) { toast('Your board is catching up with the host’s. Try again in a moment.', true); return false; }
   if (coPend.size) { toast('Your last tiles are still on their way to the host. Try again in a moment.', true); return false; }
   const b = BOARD, rec = captureBoard();
   const r = await withLock(b.key, () => {
@@ -282,6 +285,7 @@ function onNetMessage(msg, from){
       if (!asGuest || PVP.active) break;
       if (guestLive() && !switching) applyConfirmed(d);
       else if (coWaiting.length < NET_MAX_PENDING) coWaiting.push(d);
+      else coMissed = true;   // more than we hold: ask for the board again once ours is up
       break;
     case 'cursor':
       // The host only accepts presence from a peer it accepted; a guest's `origin`
@@ -365,7 +369,7 @@ function dropNet(){
   net = null;
   if (old) { try { old.send(netEnvelope('bye', {})); } catch (e) {} try { old.close(); } catch (e) {} }
   online = false; onlineRole = null; coopPeers = {}; hostPid = null; watchPartner = false;
-  coRev = 0; coWaiting = []; coAsked = 0; coBehind = false; coOp = 0; coPend.clear();
+  coRev = 0; coWaiting = []; coMissed = false; coAsked = 0; coBehind = false; coOp = 0; coPend.clear();
   for (const k in peerStacks) delete peerStacks[k];
   nextPeerNum = 2; peerNums = {}; mistakeFlagged.clear(); clearCoopNotes();
   clearUndo();

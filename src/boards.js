@@ -423,6 +423,7 @@ function applyPayload(d, owners){
 async function importCode(code){
   const no = (why, msg) => { if (msg) toast(msg, true); return { ok: false, why }; };
   if (!boardIsMine('importing')) return no('busy');
+  const from = BOARD;
   const d = decodeCode(code);
   if (!d) return no('unreadable', 'Hmm, I could not read that code. Check you copied all of it.');
   if (mapLockedOut(d.map) && !(await unlockMap(d.map))) return no('locked', 'That canvas is private. It needs its access code to open.');
@@ -437,6 +438,8 @@ async function importCode(code){
     return recHasMarks(expect) ? keepCopy(d.map, d.seed, expect, 'Before an import') : { ok: true };
   }).catch(() => ({ ok: false, why: 'write' }));
   if (!k.ok) return no('write', 'Nothing was imported: a safety copy of your own progress could not be stored. Free some space under Save or share → Earlier versions.');
+  // the waits above can be long: the player may have opened another canvas or a session since
+  if (BOARD !== from || !editsOpen() || net || online || PVP.active) return no('busy', 'Nothing was imported, because you had moved on from that canvas. Import the code again if you still want it.');
   if (!(await openBoard({ map: d.map, seed: d.seed, diff: d.diff, data: d, expect }))) return no('load');
   const b = BOARD, adopt = () => { storePref(DIFF_KEY, difficulty); return recordSeed(d.map, d.seed); };
   scheduleSave();

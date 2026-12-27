@@ -263,6 +263,25 @@ journey('save: a lock shows the last tab’s writes', async env => {
   await a.ev("withLock('race', () => { localStorage.setItem('race', 'last'); return { ok: true }; })"); await a.close();
   eq(await b.ev("withLock('race', () => ({ ok: true, v: localStorage.getItem('race') }))"), { ok: true, v: 'last' }, 'after the last writer closed');
 });
+journey('save: nothing is stored on a storage known to be old', async env => {
+  const a = await settled(env, 'player'), b = await a.player.tab(); await b.solo('zenitsu'); await b.ev('syncFromStore = () => {}, 0');
+  const old = await b.ev('readSlot(BOARD.key)'); await a.ev('T.stitch(4), 0'); ok((await a.settle()).ok, 'A saves'); const A = (await a.dump()).state;
+  // tab B goes on seeing what was there before A wrote, for longer than it is ready to wait
+  await b.ev(`T.old = ${JSON.stringify(old)}; T.key = BOARD.key; T.real = Storage.prototype.getItem; T.late = true; Storage.prototype.getItem = function (k) { if (T.late && k === SYNC_PREFIX + T.key) return '0'; if (T.late) for (const [f, s] of SLOT_FIELDS) if (k === T.key + s) return T.old[f]; return T.real.call(this, k); }; T.stitch(7, 30), 0`);
+  const r = await b.settle(); eq([r.ok, r.why], [false, 'busy'], 'B does not store'); eq((await a.ev("T.slot('zenitsu', 12345)")).state, A, 'A’s save stands');
+  await b.ev('T.late = false, 0'); eq((await b.settle()).why, 'conflict', 'once it can see A’s save, it asks');
+  // a wiped storage is another matter: the number will never come, and saving has to go on
+  await b.ev("localStorage.clear(), 0"); const w = await b.ev("withLock(T.key, () => ({ ok: true }))"); ok(w.ok, 'after a wipe the lock works again');
+});
+journey('save: clearing or importing does not reach into a session opened meanwhile', async env => {
+  const p = await settled(env, 'player'), hold = await p.player.tab(); const was = await p.dump(), code = await p.ev('exportCode()');
+  for (const act of ['resetGame()', 'importCode(' + JSON.stringify(code) + ')']) {
+    await hold.ev("(() => { T.free1 = null; navigator.locks.request('proverbs2:' + saveKeyFor('zenitsu', 12345), () => new Promise(r => { T.free1 = r; })); })(), 0"); await hold.until('!!T.free1');
+    await p.ev('T.done = null; ' + act + '.then(r => { T.done = [r && r.ok !== undefined ? r.ok : r]; }), 0'); await wait(300); await host(p); await hold.ev('T.free1(), 0');
+    await p.until('!!T.done', 15000, 'an answer'); eq(await p.ev('T.done'), [false], act.slice(0, 10) + ' is called off'); eq((await p.dump()).state, was.state, 'the shared board stands'); ok(await p.ev('hostLive()'), 'and so does the session');
+    await p.ev('endSession()'); await p.until('editsOpen() && !net', 20000);
+  }
+});
 journey('save: the same without Web Locks', async env => { await addUp(env, 'locksOK = false, 0', 8); }, { alone: true });
 journey('save: a failed or overtaken load', async env => {
   const p = await settled(env, 'player'), was = await p.dump();
@@ -453,6 +472,23 @@ journey('co-op: a guest who leaves is gone for everyone', async env => {
   await b.ev('leaveOnline(), 0'); await a.until(`!coopPeers['${id}']`, 5000, 'b to be gone for a'); ok(await a.ev('online && guestLive()'), 'a plays on');
   const i = await a.ev('T.free(1, 40)[0]'); await a.ev(`T.put(${i}, 1), 0`); await h.until(`state[${i}] === 1`, 5000, 'and still reaches the host');
 });
+journey('co-op: a guest that is behind catches up before it keeps anything', async env => {
+  const h = await env.player('host').tab(), a = await env.player('a').tab(); await h.solo('castle'); await host(h); await join(a);
+  const [i, j] = await h.ev('T.free(2)'); let n = 0;
+  env.bus.hold(m => m.t === 'data' && ((m.d.type === 'apply' && !n++) || m.d.type === 'snapshot')); await h.ev(`T.put(${i}, 1); T.put(${j}, 1); 0`); await a.until('coBehind', 5000, 'the gap');
+  eq(await a.ev('keepSharedBoard()'), false, 'not kept while tiles are missing'); eq(await a.ev("readSlot(BOARD.key).state"), null, 'nothing stored');
+  env.bus.held.q = env.bus.held.q.filter(m => m.d.type === 'snapshot'); env.bus.release(); await a.until(`!coBehind && state[${i}] === 1 && state[${j}] === 1`, 8000, 'the board'); await same(h, a, 'caught up');
+  ok(await a.ev('keepSharedBoard()'), 'then it is'); eq((await a.ev('readSlot(BOARD.key)')).state, (await h.dump()).state, 'whole');
+});
+journey('co-op: more edits during a load than a guest can hold', async env => {
+  const h = await env.player('host').tab(), a = await env.player('a').tab(); await h.solo('castle'); await host(h);
+  await a.ev("regenClues = (o => (x, y) => setTimeout(() => o(x, y), 3000))(regenClues); startNet(PeerNet(), 'join', 'room', () => {}, () => {}), 0");
+  await a.until('switching && onlineRole === "join"', 15000, 'the load'); const c = await h.ev('T.free(3, 100)');
+  await h.ev(`T.put(${c[0]}, 1), 0`); await a.until('coWaiting.length === 1', 5000);
+  await a.ev("T.fill = coWaiting; coWaiting = new Proxy(T.fill, { get: (t, k) => k === 'length' && !T.up ? NET_MAX_PENDING : t[k] }), 0");   // full, as far as the game can tell
+  await h.ev(`T.put(${c[1]}, 1), 0`); await a.until('coMissed', 5000, 'an edit without room'); await a.ev('T.up = true, 0');
+  await a.until('guestLive() && editsOpen()', 20000, 'the board'); await a.until(`state[${c[1]}] === 1`, 8000, 'the edit there was no room for'); await same(h, a, 'both boards');
+});
 journey('co-op: a code that leads nowhere', async env => {
   const p = await settled(env, 'player'), was = await progress(p);
   await p.ev("chosenTransport = () => PeerNet(); document.getElementById('joinCode').value = 'npxs-nobody'; document.getElementById('btnJoinGo').click(), 0");
@@ -568,6 +604,10 @@ journey('quick open: Continue, reduced motion, the option', async env => {
   env.note = 'show ' + show + ' ms, quick ' + quick + ' / option ' + opt + ' / reduced motion ' + calm + ' ms';
   ok(Math.max(quick, opt, calm) < show * 0.7, 'quick is quicker: ' + env.note); eq(await p.ev('clueSource'), 'bake', 'from the shipped clues'); ok(/[12]/.test((await p.dump()).state), 'with the save on it');
 }, { alone: true });
+journey('timing: the menu shows the time just played', async env => {
+  const p = await env.player('p').tab(); await p.solo('castle'); await p.ev('T.stitch(3); 0'); await p.settle(); await p.ev('T.stitch(2); timerBase += 125000; showMenu(), 0');
+  await p.until("/2:0\\d/.test(document.getElementById('menuContinue').textContent)", 4000, 'the new time on Continue');
+});
 journey('timing: clock and win dialog', async env => {
   const p = await env.player('p').tab(); await p.solo('castle'); const run = 'timerStart >= 0', won = "document.getElementById('winModal').classList.contains('show')";
   eq(await p.ev(run), false, 'not before an edit'); await p.ev('T.digit(), 0'); eq(await p.ev(run), true, 'a digit starts it'); await p.ev('showMenu(), 0'); eq(await p.ev(run), false, 'the menu stops it'); await p.ev('hideMenu(), 0');
